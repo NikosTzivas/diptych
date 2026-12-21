@@ -9,6 +9,10 @@
 
 <p align="center"><img src="docs/screenshots/mac.png" alt="Diptych Mac app" width="340"></p>
 
+<p align="center"><img src="docs/screenshots/tablet.png" alt="Diptych home screen on the tablet" width="620"></p>
+
+<p align="center"><a href="https://nikostzivas.github.io/diptych/">Project page</a></p>
+
 ## Why
 
 I have a MacBook Air and a Xiaomi Mi Pad 5, and I wanted the tablet to work as
