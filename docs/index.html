@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diptych: an Android tablet as a second Mac display</title>
+<meta name="description" content="Use an Android tablet as a second display for a Mac, over USB or Wi-Fi.">
+<link rel="icon" href="images/logo.svg">
+<style>
+:root{--ink:#1b1d21;--soft:#5d636d;--line:#e4e5e8;--paper:#fff;--tint:#f6f6f7;--link:#2759c4}
+@media (prefers-color-scheme:dark){:root{--ink:#e8e9eb;--soft:#a2a7b0;--line:#2c2f35;--paper:#141518;--tint:#1c1e22;--link:#86a9f5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main,header,footer{max-width:720px;margin:0 auto;padding:0 22px}
+header{padding-top:56px}
+header img{width:56px;height:56px}
+h1{font-size:2.3rem;line-height:1.15;margin:18px 0 8px;letter-spacing:-.02em}
+h2{font-size:1.35rem;margin:56px 0 10px;padding-top:22px;border-top:1px solid var(--line)}
+p.lead{font-size:1.15rem;color:var(--soft);margin:0 0 18px}
+a{color:var(--link)}
+figure{margin:28px 0}
+figure img{display:block;max-width:100%;height:auto;margin:0 auto;border-radius:6px}
+figcaption{font-size:.9rem;color:var(--soft);text-align:center;margin-top:8px}
+pre{background:var(--tint);padding:14px 16px;border-radius:6px;overflow-x:auto;font-size:14px;line-height:1.5}
+table{width:100%;border-collapse:collapse;font-size:.95rem}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+footer{padding-top:40px;padding-bottom:48px;font-size:.9rem;color:var(--soft)}
+</style>
+</head>
+<body>
+<header>
+  <img src="images/logo.svg" alt="">
+  <h1>Diptych</h1>
+  <p class="lead">A second monitor for your Mac, made out of the Android tablet you already own.</p>
+  <p><a href="https://github.com/NikosTzivas/diptych">Source code on GitHub</a> &middot; <a href="#setup">Setup</a></p>
+</header>
+<main>
+  <figure>
+    <img src="screenshots/mac.png" alt="The Diptych window on macOS" width="320">
+    <figcaption>The Mac app</figcaption>
+  </figure>
+  <figure>
+    <img src="screenshots/tablet.png" alt="The Diptych home screen on an Android tablet" onerror="this.parentNode.remove()">
+    <figcaption>The tablet app</figcaption>
+  </figure>
+
+  <h2>What it does</h2>
+  <p>macOS sees a real extra display. You drag windows onto the tablet, move the pointer across and use the keyboard and clipboard as usual. There is no account and no server.</p>
+
+  <h2>How it works</h2>
+<pre>Mac:     virtual display -&gt; ScreenCaptureKit -&gt; H.264 encoder
+                                |
+                        USB cable or Wi-Fi
+                                |
+Tablet:  SPS patch -&gt; MediaCodec decoder -&gt; full screen</pre>
+  <p>The tablet listens on TCP port 9000. The Mac connects and sends each frame with its length in front. Once a second the tablet sends statistics back.</p>
+
+  <h2>The hard part: latency</h2>
+  <p>The first working version was more than a second behind. A statistics line on the tablet showed that frames arrived and none were dropped. The decoder was holding them.</p>
+  <figure>
+    <img src="images/latency-before.jpg" alt="Tablet showing 1421 ms average decode latency">
+    <figcaption>Before: 1421 ms average decode latency</figcaption>
+  </figure>
+  <p>The stream did not say that frames are never reordered, so the decoder kept a queue. The tablet now rewrites that part of the stream header (the SPS).</p>
+  <figure>
+    <img src="images/latency-sps-patch.jpg" alt="Tablet showing 503 ms average decode latency">
+    <figcaption>After the header fix: 503 ms on an idle screen</figcaption>
+  </figure>
+  <p>The rest matched the gap between frames. macOS only delivers a frame when something changes, so the Mac now repeats the last one after 30 ms of silence. With that, the visible lag went away.</p>
+
+  <h2>Connection modes</h2>
+  <table>
+    <tr><th>Mode</th><th>Target</th><th>Use it for</th></tr>
+    <tr><td>USB</td><td>up to 60 fps, 25 Mbps</td><td>anything interactive</td></tr>
+    <tr><td>Wi-Fi</td><td>up to 30 fps, 5 Mbps</td><td>when a cable is in the way</td></tr>
+  </table>
+
+  <h2 id="setup">Setup</h2>
+  <p>You need macOS 14 or newer with the Command Line Tools, a tablet with Android 11 or newer, and <code>adb</code> for USB.</p>
+<pre>git clone https://github.com/NikosTzivas/diptych.git
+cd diptych/android
+echo "sdk.dir=/path/to/android-sdk" &gt; local.properties
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+cd ../mac
+./make-dmg.sh</pre>
+  <p>Drag the app to Applications, allow Screen Recording, reopen it and press Connect.</p>
+
+  <h2>What it does not do yet</h2>
+  <ul>
+    <li>Touching the tablet does not control the Mac.</li>
+    <li>Traffic is not encrypted, so use Wi-Fi only on a network you trust.</li>
+    <li>The virtual display relies on a private Apple API that may change.</li>
+    <li>The Linux and Windows sender is experimental and has not been run on real desktops.</li>
+  </ul>
+</main>
+<footer>MIT license. The virtual display header comes from <a href="https://github.com/Stengo/DeskPad">DeskPad</a>.</footer>
+</body>
+</html>

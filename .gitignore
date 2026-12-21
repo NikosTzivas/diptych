@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+*.app/
+.gradle/
+build/
+local.properties
+*.apk
+__pycache__/
+.idea/
+*.dmg

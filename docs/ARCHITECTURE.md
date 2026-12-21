@@ -1,0 +1,86 @@
+# Architecture
+
+## Overview
+
+```mermaid
+flowchart LR
+    A[Virtual display] --> B[ScreenCaptureKit] --> C[VideoToolbox H.264]
+    C -- USB or Wi-Fi --> D[SPS patch] --> E[MediaCodec] --> F[Tablet screen]
+```
+
+The Mac does the capture and encoding, the tablet only receives, decodes and
+draws. All input stays on the Mac.
+
+## Connection
+
+The tablet listens and the Mac connects. Over USB, `adb forward` maps the
+Mac's local port 9000 to the tablet, and the tablet accepts connections from
+loopback only. Over Wi-Fi it accepts them from the local network.
+
+### Wire format
+
+| Direction | Content |
+|---|---|
+| Mac to tablet | 4-byte big-endian length, then one H.264 Annex B access unit |
+| Tablet to Mac | `S <received> <decoded> <dropped> <avg ms> <max ms>` once per second |
+
+Keyframes carry SPS and PPS, so the tablet can join at any keyframe. On connect
+the Mac asks the encoder for one immediately.
+
+## Threads
+
+| Side | Thread or queue | Work |
+|---|---|---|
+| Mac | capture queue | frames and repeat timer |
+| Mac | VideoToolbox callback | encoded output |
+| Mac | sender queue | framing, dropping, reconnect |
+| Mac | main | window and menu |
+| Tablet | server | accept, read, queue decoder input |
+| Tablet | drain | release decoded frames |
+| Tablet | stats | report once per second |
+| Tablet | main | screens and settings |
+
+## Design choices
+
+| Choice | Reason | Alternative not taken |
+|---|---|---|
+| Virtual display | Windows can be moved to the tablet | Mirroring an existing screen |
+| H.264 Baseline | Hardware support on both ends, no reordering | HEVC: smaller, more moving parts |
+| Plain TCP | Works through `adb forward` | UDP: better on lossy Wi-Fi, needs its own recovery |
+| AppKit | Builds with the Command Line Tools | SwiftUI: some macros need Xcode |
+| No libraries | Small, readable, easy to audit | A streaming framework |
+
+## Backpressure
+
+If more than six frames are still waiting to be sent, the sender drops new ones
+and waits for the queue to empty, then requests a keyframe. A gap in an H.264
+stream would otherwise corrupt the picture until the next one.
+
+## Latency
+
+Two separate things added delay.
+
+1. The SPS did not say that frames are never reordered. The tablet now rewrites
+   it (`SpsPatcher.java`), which lowered the measured decode latency from
+   1421 ms to 503 ms on the test device.
+2. What remained matched the gap between frames on a quiet screen. My
+   explanation is that the decoder released a frame only when the next one
+   arrived. Repeating the last frame every 30 ms removed the visible lag.
+
+```
+frames in     1 . . . . . . . . . . . . . . 2 . . . . . . . . . . . . . . 3
+on screen     . . . . . . . . . . . . . . . 1 . . . . . . . . . . . . . . 2
+with repeats  1 r r r r r r 2 r r r r r r r 3   (each frame pushes out the one before)
+```
+
+## Source map
+
+| File | Role |
+|---|---|
+| `mac/.../Session.swift` | creates the virtual display and wires the pipeline |
+| `mac/.../Capture.swift` | ScreenCaptureKit and the repeat timer |
+| `mac/.../Encoder.swift` | VideoToolbox, Annex B output |
+| `mac/.../Sender.swift` | TCP, reconnect, dropping, statistics |
+| `mac/.../MainView.swift`, `StatsView.swift` | window and statistics tab |
+| `android/.../MainActivity.java` | screens, server, decoder |
+| `android/.../SpsPatcher.java` | SPS rewrite |
