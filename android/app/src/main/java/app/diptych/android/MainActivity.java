@@ -10,6 +10,8 @@ import android.media.MediaFormat;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -34,6 +36,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -50,6 +54,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private volatile ServerSocket server;
     private volatile Socket client;
     private WifiManager.WifiLock wifiLock;
+    /** Everything sent to the Mac goes through this one thread, so lines never mix. */
+    private final ExecutorService uplink = Executors.newSingleThreadExecutor();
+    private volatile int viewW, viewH;
+    private View blank;
+    private View logoWaiting;
     private final long[] inT = new long[256];
     private final AtomicInteger stRx = new AtomicInteger(), stDec = new AtomicInteger(),
             stDrop = new AtomicInteger(), stLatN = new AtomicInteger(), stLatMax = new AtomicInteger();
@@ -91,6 +100,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     private void showHome() {
         streaming = false;
+        wakeWithMac(false);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(32), dp(32), dp(32), dp(32));
@@ -135,12 +145,139 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         sv.getHolder().addCallback(this);
         root.addView(sv, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        FrameLayout.LayoutParams above = new FrameLayout.LayoutParams(dp(112), dp(112), Gravity.CENTER);
+        above.bottomMargin = dp(180);
+        root.addView(logo, above);
+        android.view.animation.AlphaAnimation breathe = new android.view.animation.AlphaAnimation(1f, 0.35f);
+        breathe.setDuration(1100);
+        breathe.setRepeatMode(android.view.animation.Animation.REVERSE);
+        breathe.setRepeatCount(android.view.animation.Animation.INFINITE);
+        logo.startAnimation(breathe);
+        logoWaiting = logo;
         status = text("", 20, TEXT, false);
         status.setGravity(Gravity.CENTER);
         root.addView(status, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
+        blank = new View(this);
+        blank.setBackgroundColor(0xFF000000);
+        blank.setVisibility(View.GONE);
+        root.addView(blank);
+        root.setOnTouchListener(new Touch());
         setContentView(root);
+        wakeWithMac(true);
+    }
+
+    /** Lets the Mac switch this screen back on, and asks the panel for its fastest refresh. */
+    private void wakeWithMac(boolean on) {
+        setShowWhenLocked(on);
+        setTurnScreenOn(on);
+        WindowManager.LayoutParams p = getWindow().getAttributes();
+        p.preferredRefreshRate = on ? 120f : 0f;
+        getWindow().setAttributes(p);
+        if (!on) setBlank(false);
+    }
+
+    /** Black screen with the backlight at minimum while the Mac is locked or asleep. */
+    private void setBlank(boolean on) {
+        View b = blank;
+        runOnUiThread(() -> {
+            if (b != null) b.setVisibility(on ? View.VISIBLE : View.GONE);
+            WindowManager.LayoutParams p = getWindow().getAttributes();
+            p.screenBrightness = on ? 0f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+            getWindow().setAttributes(p);
+        });
+    }
+
+    private void send(String line) {
+        Socket s = client;
+        if (s == null || s.isClosed()) return;
+        uplink.execute(() -> {
+            try {
+                s.getOutputStream().write((line + "\n").getBytes("US-ASCII"));
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private void sendSize() {
+        if (viewW > 0 && viewH > 0) send("O " + viewW + " " + viewH);
+    }
+
+    /** One finger: click, drag, long press = right click. Two fingers: scroll. */
+    private final class Touch implements View.OnTouchListener {
+        private static final int PENDING = 0, DRAG = 1, SCROLL = 2, DONE = 3;
+        private final int slop = ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+        private int state;
+        private float x0, y0, lastX, lastY;
+        private Runnable longPress;
+
+        private String at(View v, float x, float y) {
+            return Math.round(x / Math.max(1, v.getWidth()) * 10000) + " "
+                    + Math.round(y / Math.max(1, v.getHeight()) * 10000);
+        }
+
+        @Override
+        public boolean onTouch(View v, MotionEvent e) {
+            float x = e.getX(), y = e.getY();
+            if (e.getPointerCount() > 1) {
+                x = (x + e.getX(1)) / 2;
+                y = (y + e.getY(1)) / 2;
+            }
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    state = PENDING;
+                    x0 = x;
+                    y0 = y;
+                    String start = at(v, x, y);
+                    longPress = () -> {
+                        if (state == PENDING) {
+                            state = DONE;
+                            send("T R " + start);
+                        }
+                    };
+                    v.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    v.removeCallbacks(longPress);
+                    if (state == DRAG) send("T U " + at(v, lastX, lastY));
+                    state = SCROLL;
+                    lastX = x;
+                    lastY = y;
+                    break;
+                case MotionEvent.ACTION_POINTER_UP:
+                    state = DONE;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (state == PENDING && Math.hypot(x - x0, y - y0) > slop) {
+                        v.removeCallbacks(longPress);
+                        state = DRAG;
+                        send("T D " + at(v, x0, y0));
+                    }
+                    if (state == DRAG) {
+                        send("T M " + at(v, x, y));
+                    } else if (state == SCROLL && e.getPointerCount() > 1) {
+                        int dx = Math.round(x - lastX), dy = Math.round(y - lastY);
+                        if (dx != 0 || dy != 0) send("T S " + at(v, x, y) + " " + dx + " " + dy);
+                    }
+                    lastX = x;
+                    lastY = y;
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.removeCallbacks(longPress);
+                    if (state == DRAG) {
+                        send("T U " + at(v, x, y));
+                    } else if (state == PENDING && e.getActionMasked() == MotionEvent.ACTION_UP) {
+                        send("T D " + at(v, x0, y0));
+                        send("T U " + at(v, x0, y0));
+                    }
+                    state = DONE;
+                    break;
+            }
+            return true;
+        }
     }
 
     private void setUsb(boolean usb) {
@@ -225,13 +362,18 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     public void surfaceCreated(SurfaceHolder h) {
         AtomicBoolean run = new AtomicBoolean(true);
         running = run;
+        viewW = 0;
         Surface surface = h.getSurface();
         boolean usb = usb();
         new Thread(() -> serve(surface, usb, run), "server").start();
     }
 
     @Override
-    public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { }
+    public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {
+        viewW = w;
+        viewH = hh;
+        sendSize();     // the Mac turns its display to match
+    }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder h) {
@@ -242,7 +384,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     private void setStatus(String s) {
         TextView t = status;
-        runOnUiThread(() -> t.setText(s));
+        View logo = logoWaiting;
+        runOnUiThread(() -> {
+            t.setText(s);
+            if (logo != null) {
+                boolean waiting = s.startsWith("Waiting");
+                if (!waiting) logo.clearAnimation();
+                logo.setVisibility(waiting ? View.VISIBLE : View.GONE);
+            }
+        });
     }
 
     private String ips() {
@@ -272,6 +422,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 client = sock;
                 sock.setTcpNoDelay(true);
                 setStatus("");
+                setBlank(false);
+                sendSize();
                 handle(sock, surface, run);
             }
         } catch (Exception e) {
@@ -289,7 +441,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             DataInputStream in = new DataInputStream(
                     new BufferedInputStream(sock.getInputStream(), 1 << 16));
 
-            MediaFormat fmt = MediaFormat.createVideoFormat("video/avc", 1920, 1200);
+            boolean portrait = viewH > viewW;
+            MediaFormat fmt = MediaFormat.createVideoFormat("video/avc",
+                    portrait ? 1200 : 1920, portrait ? 1920 : 1200);
             fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
             fmt.setInteger(MediaFormat.KEY_PRIORITY, 0);
             fmt.setInteger(MediaFormat.KEY_OPERATING_RATE, 120);
@@ -326,8 +480,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                         long avg = stLatSum.getAndSet(0) / n;
                         int max = stLatMax.getAndSet(0);
                         // One line per second back to the computer, shown in its Statistics tab.
-                        sock.getOutputStream().write(("S " + rx + " " + dec + " " + drop + " "
-                                + avg + " " + max + "\n").getBytes("US-ASCII"));
+                        send("S " + rx + " " + dec + " " + drop + " " + avg + " " + max);
                         if (overlay) setStatus("rx " + rx + " | decoded " + dec + " | dropped " + drop
                                 + " | decode latency avg " + avg + " ms, max " + max + " ms");
                     }
@@ -342,6 +495,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 if (len <= 0 || len > 8_000_000) break;
                 byte[] data = new byte[len];
                 in.readFully(data);
+                if (len == 2 && data[0] == 'C') {
+                    setBlank(true);
+                    continue;
+                }
                 stRx.incrementAndGet();
                 if (!gotKey) {
                     if (!hasSps(data)) continue;
@@ -363,6 +520,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         } catch (Exception e) {
             if (run.get()) setStatus("Connection ended");
         } finally {
+            setBlank(false);
             if (codec != null) {
                 try { codec.stop(); codec.release(); } catch (Exception ignored) { }
             }
@@ -371,6 +529,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     @Override
     protected void onDestroy() {
+        uplink.shutdown();
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         super.onDestroy();
     }

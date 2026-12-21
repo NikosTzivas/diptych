@@ -13,6 +13,7 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate {
     private var last: CVPixelBuffer?
     private var lastEncode = CACurrentMediaTime()
     private var repeatTimer: DispatchSourceTimer?
+    var onStopped: (() -> Void)?
 
     init(encoder: H264Encoder) {
         self.encoder = encoder
@@ -76,6 +77,7 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         print("stream stopped:", error)
+        onStopped?()
     }
 }
 
@@ -91,7 +93,8 @@ func startCapture(displayID: CGDirectDisplayID,
     let config = SCStreamConfiguration()
     config.width = width
     config.height = height
-    config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
+    // An interval of exactly 1/fps makes ScreenCaptureKit skip frames that arrive a bit early.
+    config.minimumFrameInterval = CMTime(value: 1, timescale: fps > 30 ? fps * 2 : fps)
     config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     config.showsCursor = true
     config.queueDepth = 3

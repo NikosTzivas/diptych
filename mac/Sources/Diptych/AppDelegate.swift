@@ -9,6 +9,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let initialHost: String?
     private var window: NSWindow!
     private var mainView: MainView!
+    private let touch = TouchInjector()
+    private let adbQueue = DispatchQueue(label: "adb")
+    private var attempt = 0             // cancels a connect that was replaced while adb was running
+    private var screensAsleep = false
+    private var screenLocked = false
 
     init(initialHost: String?) { self.initialHost = initialHost }
 
@@ -25,12 +30,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         set { defaults.set(newValue, forKey: "autoConnect") }
     }
 
+    private var touchEnabled: Bool {
+        get { defaults.bool(forKey: "touch") }
+        set { defaults.set(newValue, forKey: "touch") }
+    }
+    private var highRefresh: Bool {
+        get { defaults.bool(forKey: "hz120") }
+        set { defaults.set(newValue, forKey: "hz120") }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "rectangle.on.rectangle",
                                      accessibilityDescription: "Diptych")
         buildMainMenu()
         buildWindow()
+        watchScreenState()
         if !CGPreflightScreenCaptureAccess() { askForScreenRecording() }
         if let host = initialHost {
             useUSB = host == "127.0.0.1"
@@ -63,12 +78,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(menu, tabletIP.isEmpty ? "Set tablet IP..." : "Tablet IP: \(tabletIP)", #selector(askIP))
         menu.addItem(.separator())
         add(menu, "Connect on launch", #selector(toggleAuto), on: autoConnect)
+        add(menu, "Touch control from tablet", #selector(toggleTouch), on: touchEnabled)
+        add(menu, "120 Hz over USB (experimental)", #selector(toggleRefresh), on: highRefresh)
         add(menu, "Display Settings...", #selector(openDisplays))
         add(menu, "Show Window", #selector(showWindow))
         add(menu, "Quit", #selector(quit), key: "q")
         item.menu = menu
         mainView?.update(status: status, active: session != nil, usb: useUSB,
-                         ip: tabletIP, autoConnect: autoConnect)
+                         ip: tabletIP, autoConnect: autoConnect,
+                         touch: touchEnabled, highRefresh: highRefresh)
     }
 
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector,
@@ -101,15 +119,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             setStatus("Enter the tablet IP first")
             return
         }
-        if useUSB && !forwardUSB() {
-            setStatus("USB failed: check cable and USB debugging")
+        attempt += 1
+        guard useUSB else {
+            startSession()
             return
         }
+        status = "Starting..."
+        rebuildMenu()
+        let current = attempt
+        adbQueue.async {
+            let ok = self.forwardUSB()
+            DispatchQueue.main.async {
+                guard current == self.attempt else { return }
+                if ok { self.startSession() } else { self.setStatus("USB failed: check cable and USB debugging") }
+            }
+        }
+    }
+
+    private func startSession() {
         let s = Session()
         session = s
         status = "Starting..."
         rebuildMenu()
-        s.start(host: useUSB ? "127.0.0.1" : tabletIP, wired: useUSB, onStatus: { [weak self, weak s] text in
+        s.start(host: useUSB ? "127.0.0.1" : tabletIP, wired: useUSB, highRefresh: highRefresh, onStatus: { [weak self, weak s] text in
             DispatchQueue.main.async {
                 guard let self, let s, self.session === s else { return }
                 self.setStatus(text)
@@ -119,10 +151,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, let s, self.session === s else { return }
                 self.mainView.statsView.add(stats)
             }
+        }, onTouch: { [weak self, weak s] event in
+            guard let self, let s, self.session === s, self.touchEnabled,
+                  let id = s.displayID else { return }
+            self.touch.handle(event, on: id)
         })
+        if screensAsleep || screenLocked { s.pause() }
+    }
+
+    /// The tablet follows the Mac: blank on lock or display sleep, back on unlock.
+    private func watchScreenState() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.screensAsleep = true
+            self?.applyScreenState()
+        }
+        workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.screensAsleep = false
+            self?.applyScreenState()
+        }
+        let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+            self?.screenLocked = true
+            self?.applyScreenState()
+        }
+        distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+            self?.screenLocked = false
+            self?.applyScreenState()
+        }
+    }
+
+    private var tabletOff = false
+
+    private func applyScreenState() {
+        let off = screensAsleep || screenLocked
+        guard off != tabletOff else { return }
+        tabletOff = off
+        guard let session else { return }
+        touch.release()
+        if off { session.pause() } else { session.resume() }
+        // Over USB the tablet's screen can really be switched off and on.
+        if useUSB {
+            adbQueue.async { self.setTabletScreen(on: !off) }
+        }
     }
 
     private func disconnect() {
+        attempt += 1
+        touch.release()
         session?.stop()
         session = nil
         status = "Disconnected"
@@ -130,16 +206,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildMenu()
     }
 
-    private func forwardUSB() -> Bool {
+    private var adbPath: String? {
         let paths = ["/opt/homebrew/share/android-commandlinetools/platform-tools/adb",
                      "/opt/homebrew/bin/adb"]
-        guard let adb = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            return false
-        }
-        guard run(adb, ["forward", "tcp:9000", "tcp:9000"]) else { return false }
-        // Open the tablet app in USB mode, so nothing has to be touched on the tablet.
+        return paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+    }
+
+    private func setTabletScreen(on: Bool) {
+        guard let adb = adbPath else { return }
+        // 224 = KEYCODE_WAKEUP, 223 = KEYCODE_SLEEP
+        _ = run(adb, ["shell", "input", "keyevent", on ? "224" : "223"])
+        if on { openTabletApp(adb) }
+    }
+
+    private func openTabletApp(_ adb: String) {
         _ = run(adb, ["shell", "am", "start", "-n",
                       "app.diptych.android/.MainActivity", "--es", "mode", "usb"])
+    }
+
+    private func forwardUSB() -> Bool {
+        guard let adb = adbPath else { return false }
+        guard run(adb, ["forward", "tcp:9000", "tcp:9000"]) else { return false }
+        // Open the tablet app in USB mode, so nothing has to be touched on the tablet.
+        _ = run(adb, ["shell", "input", "keyevent", "224"])
+        openTabletApp(adb)
         return true
     }
 
@@ -159,6 +249,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func chooseUSB() { useUSB = true; reconnectIfActive() }
     @objc private func chooseWiFi() { useUSB = false; reconnectIfActive() }
     @objc private func toggleAuto() { autoConnect.toggle(); rebuildMenu() }
+    @objc private func toggleTouch() { touchEnabled.toggle(); touch.release(); rebuildMenu() }
+    @objc private func toggleRefresh() { highRefresh.toggle(); reconnectIfActive() }
     @objc private func quit() { disconnect(); NSApp.terminate(nil) }
 
     @objc private func openDisplays() {
@@ -195,6 +287,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainView.onAuto = { [weak self] on in
             self?.autoConnect = on
             self?.rebuildMenu()
+        }
+        mainView.onTouch = { [weak self] on in
+            self?.touchEnabled = on
+            self?.touch.release()
+            self?.rebuildMenu()
+        }
+        mainView.onRefresh = { [weak self] on in
+            self?.highRefresh = on
+            self?.reconnectIfActive()
         }
         mainView.onDisplays = { [weak self] in self?.openDisplays() }
         window = NSWindow(contentRect: mainView.frame,

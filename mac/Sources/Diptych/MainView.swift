@@ -49,6 +49,10 @@ final class MainView: NSView, NSTextFieldDelegate {
     var onIP: ((String) -> Void)?
     var onAuto: ((Bool) -> Void)?
     var onDisplays: (() -> Void)?
+    var onTouch: ((Bool) -> Void)?
+    var onRefresh: ((Bool) -> Void)?
+    private let touchSwitch = NSSwitch()
+    private let refreshSwitch = NSSwitch()
 
     private let statusDot = NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
     private let statusLabel = NSTextField(labelWithString: "")
@@ -113,8 +117,20 @@ final class MainView: NSView, NSTextFieldDelegate {
         button.action = #selector(pressed)
         addSubview(button)
 
-        label("Connect on launch", size: 13, x: 60, y: 78, width: 200, align: .left)
-        auto.frame = NSRect(x: 318, y: 80, width: 42, height: 24)
+        label("Touch control from tablet", size: 13, x: 60, y: 68, width: 220, align: .left)
+        touchSwitch.frame = NSRect(x: 318, y: 70, width: 42, height: 24)
+        touchSwitch.target = self
+        touchSwitch.action = #selector(touchChanged)
+        addSubview(touchSwitch)
+
+        label("120 Hz over USB (experimental)", size: 13, x: 60, y: 40, width: 220, align: .left)
+        refreshSwitch.frame = NSRect(x: 318, y: 42, width: 42, height: 24)
+        refreshSwitch.target = self
+        refreshSwitch.action = #selector(refreshChanged)
+        addSubview(refreshSwitch)
+
+        label("Connect on launch", size: 13, x: 60, y: 96, width: 220, align: .left)
+        auto.frame = NSRect(x: 318, y: 98, width: 42, height: 24)
         auto.target = self
         auto.action = #selector(autoChanged)
         addSubview(auto)
@@ -122,7 +138,7 @@ final class MainView: NSView, NSTextFieldDelegate {
         let displays = NSButton(title: "Arrange displays...", target: self, action: #selector(displaysPressed))
         displays.isBordered = false
         displays.contentTintColor = blue
-        displays.frame = NSRect(x: 130, y: 30, width: 160, height: 22)
+        displays.frame = NSRect(x: 130, y: 10, width: 160, height: 22)
         addSubview(displays)
 
         statsView.isHidden = true
@@ -150,7 +166,10 @@ final class MainView: NSView, NSTextFieldDelegate {
         addSubview(l)
     }
 
-    func update(status: String, active: Bool, usb: Bool, ip: String, autoConnect: Bool) {
+    func update(status: String, active: Bool, usb: Bool, ip: String, autoConnect: Bool,
+                touch: Bool, highRefresh: Bool) {
+        touchSwitch.state = touch ? .on : .off
+        refreshSwitch.state = highRefresh ? .on : .off
         statusLabel.stringValue = status
         let connected = status == "Connected"
         let color: NSColor = connected ? .systemGreen : (active ? .systemOrange : .systemGray)
@@ -183,5 +202,7 @@ final class MainView: NSView, NSTextFieldDelegate {
     @objc private func modeChanged() { onMode?(mode.selectedSegment == 0) }
     @objc private func pressed() { onToggle?() }
     @objc private func autoChanged() { onAuto?(auto.state == .on) }
+    @objc private func touchChanged() { onTouch?(touchSwitch.state == .on) }
+    @objc private func refreshChanged() { onRefresh?(refreshSwitch.state == .on) }
     @objc private func displaysPressed() { onDisplays?() }
 }

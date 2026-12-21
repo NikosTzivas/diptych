@@ -22,7 +22,10 @@ loopback only. Over Wi-Fi it accepts them from the local network.
 | Direction | Content |
 |---|---|
 | Mac to tablet | 4-byte big-endian length, then one H.264 Annex B access unit |
+| Mac to tablet | Length 2 with the bytes `C0`: blank the screen (Mac locked or asleep) |
 | Tablet to Mac | `S <received> <decoded> <dropped> <avg ms> <max ms>` once per second |
+| Tablet to Mac | `O <width> <height>` on connect and on rotation |
+| Tablet to Mac | `T <D, M, U or R> <x> <y>` or `T S <x> <y> <dx> <dy>`; x and y are 0 to 10000 |
 
 Keyframes carry SPS and PPS, so the tablet can join at any keyframe. On connect
 the Mac asks the encoder for one immediately.

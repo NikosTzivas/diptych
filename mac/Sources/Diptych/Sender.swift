@@ -25,6 +25,9 @@ final class Sender {
     var onReady: (() -> Void)?
     var onStatus: ((String) -> Void)?
     var onStats: ((LinkStats) -> Void)?
+    var onSize: ((Int, Int) -> Void)?
+    var onTouch: ((TouchEvent) -> Void)?
+    private var asleep = false
     private var incoming = ""
     private var sentFrames = 0
     private var sentBytes = 0
@@ -35,7 +38,29 @@ final class Sender {
         self.port = NWEndpoint.Port(rawValue: port)!
     }
 
-    func start() { q.async { self.connect() } }
+    /// Drops any current connection and connects again, so the tablet starts a new decoder.
+    func connectFresh() {
+        q.async {
+            guard !self.stopped else { return }
+            self.ready = false
+            self.conn?.cancel()
+            self.conn = nil
+            self.connect()
+        }
+    }
+
+    /// Tells the tablet to blank its screen. Repeated after a reconnect while still asleep.
+    func setAsleep(_ value: Bool) {
+        q.async {
+            self.asleep = value
+            if value { self.sendSleep() }
+        }
+    }
+
+    private func sendSleep() {
+        guard ready, let c = conn else { return }
+        c.send(content: Data([0, 0, 0, 2, 0x43, 0x30]), completion: .contentProcessed { _ in })
+    }
 
     func stop() {
         q.async {
@@ -47,7 +72,7 @@ final class Sender {
     }
 
     private func connect() {
-        guard !stopped else { return }
+        guard !stopped, conn == nil else { return }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let c = NWConnection(host: host, port: port, using: NWParameters(tls: nil, tcp: tcp))
@@ -65,7 +90,7 @@ final class Sender {
                 self.windowStart = Date()
                 self.onStatus?("Connected")
                 self.watch(c)
-                self.onReady?()
+                if self.asleep { self.sendSleep() } else { self.onReady?() }
             case .failed, .waiting:
                 self.retry(c)
             default:
@@ -89,6 +114,14 @@ final class Sender {
         while let end = incoming.firstIndex(of: "\n") {
             let parts = incoming[..<end].split(separator: " ")
             incoming.removeSubrange(...end)
+            if let touch = TouchEvent(parts: parts) {
+                onTouch?(touch)
+                continue
+            }
+            if parts.count == 3, parts[0] == "O", let w = Int(parts[1]), let h = Int(parts[2]) {
+                onSize?(w, h)
+                continue
+            }
             guard parts.count == 6, parts[0] == "S" else { continue }
             let v = parts.dropFirst().compactMap { Int($0) }
             guard v.count == 5 else { continue }
@@ -101,7 +134,7 @@ final class Sender {
             sentBytes = 0
             windowStart = Date()
         }
-        if incoming.count > 2048 { incoming = "" }
+        if incoming.count > 8192 { incoming = "" }
     }
 
     private func retry(_ c: NWConnection) {

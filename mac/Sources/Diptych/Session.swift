@@ -3,72 +3,145 @@ import CVirtualDisplay
 import ScreenCaptureKit
 
 /// One connection: virtual display + capture + encoder + sender.
+/// All methods must be called on the main thread.
 final class Session {
     private var display: CGVirtualDisplay?
     private var stream: SCStream?
     private var counter: FrameCounter?
     private var sender: Sender?
     private var cancelled = false
+    private var paused = false
+    private var generation = 0          // invalidates capture starts that are still in flight
+    private var width = 1920
+    private var height = 1200
+    private var wired = true
+    private var refresh = 60
+    private var onStatus: (String) -> Void = { _ in }
 
-    func start(host: String, wired: Bool, onStatus: @escaping (String) -> Void,
-               onStats: @escaping (LinkStats) -> Void) {
+    var displayID: CGDirectDisplayID? { display?.displayID }
+
+    func start(host: String, wired: Bool, highRefresh: Bool,
+               onStatus: @escaping (String) -> Void,
+               onStats: @escaping (LinkStats) -> Void,
+               onTouch: @escaping (TouchEvent) -> Void) {
+        self.wired = wired
+        self.refresh = wired && highRefresh ? 120 : 60
+        self.onStatus = onStatus
+
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.setDispatchQueue(DispatchQueue.main)
         descriptor.name = "Diptych Display"
         descriptor.maxPixelsWide = 2560
-        descriptor.maxPixelsHigh = 1600
+        descriptor.maxPixelsHigh = 2560   // room for portrait modes
         descriptor.sizeInMillimeters = CGSize(width: 237, height: 148)
         descriptor.productID = 0x5301
         descriptor.vendorID = 0x5302
         descriptor.serialNum = 0x0001
-
-        let display = CGVirtualDisplay(descriptor: descriptor)
-        let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = 0
-        settings.modes = [CGVirtualDisplayMode(width: 1920, height: 1200, refreshRate: 60)]
-        guard display.apply(settings) else {
+        display = CGVirtualDisplay(descriptor: descriptor)
+        guard applyMode() else {
             onStatus("Could not create virtual display")
             return
         }
-        self.display = display
 
+        let sender = Sender(host: host, port: 9000)
+        sender.onReady = { [weak self] in
+            DispatchQueue.main.async { self?.counter?.requestKeyframe() }
+        }
+        sender.onSize = { [weak self] w, h in
+            DispatchQueue.main.async { self?.setOrientation(portrait: h > w) }
+        }
+        sender.onTouch = { event in DispatchQueue.main.async { onTouch(event) } }
+        sender.onStatus = onStatus
+        sender.onStats = onStats
+        self.sender = sender
+        beginCapture()
+    }
+
+    private func applyMode() -> Bool {
+        let settings = CGVirtualDisplaySettings()
+        settings.hiDPI = 0
+        settings.modes = [CGVirtualDisplayMode(width: numericCast(width), height: numericCast(height),
+                                               refreshRate: CGFloat(refresh))]
+        return display?.apply(settings) ?? false
+    }
+
+    /// Starts (or restarts) capture, then opens a fresh connection so the tablet gets a new decoder.
+    private func beginCapture() {
+        stopCapture()
+        let g = generation
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 500_000_000)
-            guard !self.cancelled else { return }
+            guard g == self.generation, !self.cancelled, !self.paused,
+                  let id = self.display?.displayID else { return }
             do {
                 let (stream, counter) = try await startCapture(
-                    displayID: display.displayID, width: 1920, height: 1200,
-                    fps: wired ? 60 : 30, bitrate: wired ? 25_000_000 : 5_000_000)
-                guard !self.cancelled else {
+                    displayID: id, width: self.width, height: self.height,
+                    fps: Int32(self.wired ? self.refresh : 30),
+                    bitrate: self.wired ? (self.refresh > 60 ? 40_000_000 : 25_000_000) : 5_000_000)
+                guard g == self.generation, !self.cancelled, !self.paused else {
                     counter.stop()
                     try? await stream.stopCapture()
                     return
                 }
-                let sender = Sender(host: host, port: 9000)
-                counter.encoder.onPacket = { data, isKey in sender.send(data, isKey: isKey) }
-                sender.onReady = { [weak counter] in counter?.requestKeyframe() }
-                sender.onStatus = onStatus
-                sender.onStats = onStats
+                counter.encoder.onPacket = { [weak sender = self.sender] data, isKey in
+                    sender?.send(data, isKey: isKey)
+                }
+                counter.onStopped = { [weak self] in
+                    DispatchQueue.main.async {
+                        guard let self, g == self.generation, !self.paused else { return }
+                        self.beginCapture()
+                    }
+                }
                 self.stream = stream
                 self.counter = counter
-                self.sender = sender
-                onStatus("Waiting for tablet")
-                sender.start()
+                self.sender?.connectFresh()
             } catch {
                 print("capture failed:", error)
-                onStatus("Capture failed: check Screen Recording permission")
+                self.onStatus("Capture failed: check Screen Recording permission")
             }
         }
     }
 
-    func stop() {
-        cancelled = true
-        sender?.stop()
+    private func stopCapture() {
+        generation += 1
         counter?.stop()
         stream?.stopCapture(completionHandler: nil)
-        sender = nil
         counter = nil
         stream = nil
+    }
+
+    private func setOrientation(portrait: Bool) {
+        guard !cancelled, portrait != (height > width) else { return }
+        swap(&width, &height)
+        guard applyMode() else {
+            onStatus("Could not rotate the display")
+            return
+        }
+        if !paused { beginCapture() }
+    }
+
+    /// Mac locked or its displays asleep: stop capturing and blank the tablet.
+    /// The virtual display stays, so windows do not jump to the other screen.
+    func pause() {
+        guard !paused else { return }
+        paused = true
+        stopCapture()
+        sender?.setAsleep(true)
+        onStatus("Paused: Mac is locked or asleep")
+    }
+
+    func resume() {
+        guard paused else { return }
+        paused = false
+        sender?.setAsleep(false)
+        beginCapture()
+    }
+
+    func stop() {
+        cancelled = true
+        stopCapture()
+        sender?.stop()
+        sender = nil
         display = nil
     }
 }

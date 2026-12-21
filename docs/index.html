@@ -75,6 +75,13 @@ Tablet:  SPS patch -&gt; MediaCodec decoder -&gt; full screen</pre>
     <tr><td>Wi-Fi</td><td>up to 30 fps, 5 Mbps</td><td>when a cable is in the way</td></tr>
   </table>
 
+  <h2>Rotation, touch and sleep</h2>
+  <ul>
+    <li>Turn the tablet upright and the display turns with it.</li>
+    <li>Optional touch control: tap to click, drag, long press for right click, two fingers to scroll.</li>
+    <li>When the Mac locks or sleeps its displays, the tablet goes dark and returns on unlock.</li>
+  </ul>
+
   <h2 id="setup">Setup</h2>
   <p>You need macOS 14 or newer with the Command Line Tools, a tablet with Android 11 or newer, and <code>adb</code> for USB.</p>
 <pre>git clone https://github.com/NikosTzivas/diptych.git
@@ -89,7 +96,7 @@ cd ../mac
 
   <h2>What it does not do yet</h2>
   <ul>
-    <li>Touching the tablet does not control the Mac.</li>
+    <li>Touch has no pinch zoom and no pen pressure.</li>
     <li>Traffic is not encrypted, so use Wi-Fi only on a network you trust.</li>
     <li>The virtual display relies on a private Apple API that may change.</li>
     <li>The Linux and Windows sender is experimental and has not been run on real desktops.</li>

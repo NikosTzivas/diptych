@@ -138,6 +138,25 @@ it is allowed in System Settings, under Privacy & Security. USB mode still needs
 | USB | up to 60 fps | 25 Mbps | Anything interactive |
 | Wi-Fi | up to 30 fps | 5 Mbps | When a cable is in the way |
 
+The Mac app has an experimental **120 Hz** switch for USB (40 Mbps) for tablets
+with a 120 Hz panel.
+
+**Rotation.** Turn the tablet upright and the display becomes 1200 x 1920.
+
+**Touch.** Off by default. Turn on *Touch control from tablet* in the Mac app and
+allow Diptych under Privacy & Security, Accessibility.
+
+| Gesture | Result |
+|---|---|
+| Tap, double tap | Click, double click |
+| Drag | Drag with the left button |
+| Long press | Right click |
+| Two fingers | Scroll |
+
+**Lock and sleep.** When the Mac locks or its displays sleep, streaming pauses.
+Over USB the tablet screen switches off and comes back on unlock; over Wi-Fi it
+turns black.
+
 For Wi-Fi, choose it on the tablet, type the address it shows into the Mac app
 and connect.
 
@@ -146,6 +165,7 @@ and connect.
 | Symptom | What to check |
 |---|---|
 | Capture failed | Screen Recording permission, then restart the app |
+| Permission is on but still refused | The app was rebuilt with a new signature. Run `tccutil reset ScreenCapture app.diptych.mac` (and `Accessibility` for touch), or sign with a self-signed code signing certificate named `Diptych Dev` |
 | USB failed | Cable, USB debugging, `adb devices` lists the tablet |
 | Black bars on the tablet | A 4:3 resolution is selected; pick a 16:10 one |
 | Wi-Fi never connects | The tablet's address may have changed; some routers block devices from seeing each other |
@@ -178,11 +198,11 @@ a driver on Windows or a virtual output on X11. Wayland is not supported.
 
 - The virtual display uses a private Apple API that can change in any release.
 - Traffic is not encrypted or authenticated. Use Wi-Fi mode on trusted networks only.
-- Touching the tablet does not control the Mac yet.
+- Touch has no pinch zoom and no pen pressure.
 
 ## Roadmap
 
-- Touch input
+- Pen input with pressure
 - Finding the tablet on the network automatically
 - Saved display positions
 
