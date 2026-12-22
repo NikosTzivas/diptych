@@ -1,4 +1,6 @@
 import AppKit
+import Network
+import ServiceManagement
 
 /// App state and menu bar item. Settings are remembered in UserDefaults.
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -16,6 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenLocked = false
     private var linkTimer: Timer?
     private var openedSinceDrop = false
+    private let discovery = Discovery()
+    private var waitingForDiscovery = false
+    private var devicePresent = true    // so only a new plug-in connects by itself
 
     init(initialHost: String?) { self.initialHost = initialHost }
 
@@ -27,6 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         get { defaults.string(forKey: "tabletIP") ?? "" }
         set { defaults.set(newValue, forKey: "tabletIP") }
     }
+    private var pin: String {
+        get { defaults.string(forKey: "pin") ?? "" }
+        set { defaults.set(newValue, forKey: "pin") }
+    }
     private var autoConnect: Bool {
         get { defaults.bool(forKey: "autoConnect") }
         set { defaults.set(newValue, forKey: "autoConnect") }
@@ -35,6 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var touchEnabled: Bool {
         get { defaults.bool(forKey: "touch") }
         set { defaults.set(newValue, forKey: "touch") }
+    }
+    private var playAudio: Bool {
+        get { defaults.bool(forKey: "audio") }
+        set { defaults.set(newValue, forKey: "audio") }
     }
     private var highRefresh: Bool {
         get { defaults.bool(forKey: "hz120") }
@@ -48,6 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildMainMenu()
         buildWindow()
         watchScreenState()
+        discovery.onFound = { [weak self] in
+            guard let self, self.waitingForDiscovery, !self.useUSB, self.session == nil else { return }
+            self.connect()
+        }
+        if !useUSB { discovery.start() }
         linkTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             self?.checkLink()
         }
@@ -80,17 +98,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         add(menu, "USB (lowest latency)", #selector(chooseUSB), on: useUSB)
         add(menu, "Wi-Fi", #selector(chooseWiFi), on: !useUSB)
-        add(menu, tabletIP.isEmpty ? "Set tablet IP..." : "Tablet IP: \(tabletIP)", #selector(askIP))
+        add(menu, tabletIP.isEmpty ? "Tablet IP: automatic..." : "Tablet IP: \(tabletIP)", #selector(askIP))
         menu.addItem(.separator())
-        add(menu, "Connect on launch", #selector(toggleAuto), on: autoConnect)
-        add(menu, "Touch control from tablet", #selector(toggleTouch), on: touchEnabled)
+        add(menu, "Connect automatically", #selector(toggleAuto), on: autoConnect)
+        add(menu, "Open at login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
+        add(menu, "Touch, pen and shortcuts from tablet", #selector(toggleTouch), on: touchEnabled)
+        add(menu, "Play Mac sound on tablet", #selector(toggleAudio), on: playAudio)
         add(menu, "120 Hz over USB (experimental)", #selector(toggleRefresh), on: highRefresh)
         add(menu, "Display Settings...", #selector(openDisplays))
         add(menu, "Show Window", #selector(showWindow))
         add(menu, "Quit", #selector(quit), key: "q")
         item.menu = menu
         mainView?.update(status: status, active: session != nil, usb: useUSB,
-                         ip: tabletIP, autoConnect: autoConnect,
+                         ip: tabletIP, pin: pin, autoConnect: autoConnect,
                          touch: touchEnabled, highRefresh: highRefresh)
     }
 
@@ -120,9 +140,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             askForScreenRecording()
             return
         }
-        if !useUSB && tabletIP.isEmpty {
-            setStatus("Enter the tablet IP first")
-            return
+        if !useUSB {
+            discovery.start()
+            if pin.isEmpty {
+                setStatus("Enter the PIN shown on the tablet")
+                return
+            }
+            if tabletIP.isEmpty && discovery.endpoint == nil {
+                waitingForDiscovery = true
+                setStatus("Searching for the tablet...")
+                return
+            }
         }
         attempt += 1
         guard useUSB else {
@@ -142,11 +170,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startSession() {
+        let typed = NWEndpoint.hostPort(host: NWEndpoint.Host(useUSB ? "127.0.0.1" : tabletIP), port: 9000)
+        let found = !useUSB && tabletIP.isEmpty ? discovery.endpoint : nil
         let s = Session()
         session = s
         status = "Starting..."
         rebuildMenu()
-        s.start(host: useUSB ? "127.0.0.1" : tabletIP, wired: useUSB, highRefresh: highRefresh, onStatus: { [weak self, weak s] text in
+        s.start(endpoint: found ?? typed, pin: useUSB ? nil : pin, wired: useUSB, highRefresh: highRefresh, audio: playAudio, onStatus: { [weak self, weak s] text in
             DispatchQueue.main.async {
                 guard let self, let s, self.session === s else { return }
                 self.setStatus(text)
@@ -157,10 +187,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.openedSinceDrop = false     // statistics prove the tablet app is really there
                 self.mainView.statsView.add(stats)
             }
-        }, onTouch: { [weak self, weak s] event in
+        }, onInput: { [weak self, weak s] input in
             guard let self, let s, self.session === s, self.touchEnabled,
                   let id = s.displayID else { return }
-            self.touch.handle(event, on: id)
+            self.touch.handle(input, on: id)
         })
         if screensAsleep || screenLocked { s.pause() }
     }
@@ -196,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         screenLocked = info?["CGSSessionScreenIsLocked"] as? Bool ?? false
         screensAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         applyScreenState()
+        watchCable()
         guard let session, useUSB, !tabletOff else { return }
         if session.connected { return }
         let openApp = !openedSinceDrop      // once per drop, so it does not keep stealing focus
@@ -205,6 +236,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard openApp else { return }
             self.openTabletApp(adb)
             DispatchQueue.main.async { self.openedSinceDrop = true }
+        }
+    }
+
+    /// Connects when the tablet's cable is plugged in, not after a manual disconnect.
+    private func watchCable() {
+        guard useUSB, autoConnect else { return }
+        adbQueue.async {
+            guard let adb = self.adbPath else { return }
+            let present = self.run(adb, ["get-state"])
+            DispatchQueue.main.async {
+                let arrived = present && !self.devicePresent
+                self.devicePresent = present
+                if arrived && self.session == nil && !self.tabletOff { self.connect() }
+            }
         }
     }
 
@@ -223,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func disconnect() {
         attempt += 1
+        waitingForDiscovery = false
         touch.release()
         session?.stop()
         session = nil
@@ -275,7 +321,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func chooseWiFi() { useUSB = false; reconnectIfActive() }
     @objc private func toggleAuto() { autoConnect.toggle(); rebuildMenu() }
     @objc private func toggleTouch() { touchEnabled.toggle(); touch.release(); rebuildMenu() }
+    @objc private func toggleAudio() { playAudio.toggle(); reconnectIfActive() }
     @objc private func toggleRefresh() { highRefresh.toggle(); reconnectIfActive() }
+    @objc private func toggleLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+            rebuildMenu()
+        } catch {
+            setStatus("Open at login failed: \(error.localizedDescription)")
+        }
+    }
     @objc private func quit() { disconnect(); NSApp.terminate(nil) }
 
     @objc private func openDisplays() {
@@ -309,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if usb { self.chooseUSB() } else { self.chooseWiFi() }
         }
         mainView.onIP = { [weak self] ip in self?.tabletIP = ip }
+        mainView.onPIN = { [weak self] pin in self?.pin = pin }
         mainView.onAuto = { [weak self] on in
             self?.autoConnect = on
             self?.rebuildMenu()

@@ -47,6 +47,8 @@ final class MainView: NSView, NSTextFieldDelegate {
     var onToggle: (() -> Void)?
     var onMode: ((Bool) -> Void)?
     var onIP: ((String) -> Void)?
+    var onPIN: ((String) -> Void)?
+    private let pinField = NSTextField(string: "")
     var onAuto: ((Bool) -> Void)?
     var onDisplays: (() -> Void)?
     var onTouch: ((Bool) -> Void)?
@@ -102,10 +104,16 @@ final class MainView: NSView, NSTextFieldDelegate {
         addSubview(mode)
 
         ipField.frame = NSRect(x: 110, y: 214, width: 200, height: 26)
-        ipField.placeholderString = "Tablet IP address"
+        ipField.placeholderString = "IP: automatic"
         ipField.alignment = .center
         ipField.delegate = self
         addSubview(ipField)
+
+        pinField.frame = NSRect(x: 110, y: 185, width: 200, height: 24)
+        pinField.placeholderString = "PIN shown on the tablet"
+        pinField.alignment = .center
+        pinField.delegate = self
+        addSubview(pinField)
 
         hint.frame = NSRect(x: 20, y: 216, width: 380, height: 20)
         hint.alignment = .center
@@ -117,7 +125,7 @@ final class MainView: NSView, NSTextFieldDelegate {
         button.action = #selector(pressed)
         addSubview(button)
 
-        label("Touch control from tablet", size: 13, x: 60, y: 68, width: 220, align: .left)
+        label("Touch and pen from tablet", size: 13, x: 60, y: 68, width: 220, align: .left)
         touchSwitch.frame = NSRect(x: 318, y: 70, width: 42, height: 24)
         touchSwitch.target = self
         touchSwitch.action = #selector(touchChanged)
@@ -129,7 +137,7 @@ final class MainView: NSView, NSTextFieldDelegate {
         refreshSwitch.action = #selector(refreshChanged)
         addSubview(refreshSwitch)
 
-        label("Connect on launch", size: 13, x: 60, y: 96, width: 220, align: .left)
+        label("Connect automatically", size: 13, x: 60, y: 96, width: 220, align: .left)
         auto.frame = NSRect(x: 318, y: 98, width: 42, height: 24)
         auto.target = self
         auto.action = #selector(autoChanged)
@@ -166,7 +174,7 @@ final class MainView: NSView, NSTextFieldDelegate {
         addSubview(l)
     }
 
-    func update(status: String, active: Bool, usb: Bool, ip: String, autoConnect: Bool,
+    func update(status: String, active: Bool, usb: Bool, ip: String, pin: String, autoConnect: Bool,
                 touch: Bool, highRefresh: Bool) {
         touchSwitch.state = touch ? .on : .off
         refreshSwitch.state = highRefresh ? .on : .off
@@ -186,6 +194,8 @@ final class MainView: NSView, NSTextFieldDelegate {
         }
         mode.selectedSegment = usb ? 0 : 1
         ipField.isHidden = usb
+        pinField.isHidden = usb
+        if pinField.currentEditor() == nil { pinField.stringValue = pin }
         hint.isHidden = !usb
         if ipField.currentEditor() == nil { ipField.stringValue = ip }
         button.active = active
@@ -196,7 +206,8 @@ final class MainView: NSView, NSTextFieldDelegate {
     func focusIP() { window?.makeFirstResponder(ipField) }
 
     func controlTextDidChange(_ note: Notification) {
-        onIP?(ipField.stringValue.trimmingCharacters(in: .whitespaces))
+        let text = (note.object as? NSTextField)?.stringValue.trimmingCharacters(in: .whitespaces) ?? ""
+        if note.object as? NSTextField === pinField { onPIN?(text) } else { onIP?(text) }
     }
 
     @objc private func modeChanged() { onMode?(mode.selectedSegment == 0) }

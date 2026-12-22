@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import CVirtualDisplay
 import ScreenCaptureKit
 
@@ -18,17 +19,19 @@ final class Session {
     private(set) var connected = false
     private var wired = true
     private var refresh = 60
+    private var audio = false
     private var onStatus: (String) -> Void = { _ in }
 
     var displayID: CGDirectDisplayID? { display?.displayID }
 
-    func start(host: String, wired: Bool, highRefresh: Bool,
+    func start(endpoint: NWEndpoint, pin: String?, wired: Bool, highRefresh: Bool, audio: Bool,
                onStatus: @escaping (String) -> Void,
                onStats: @escaping (LinkStats) -> Void,
-               onTouch: @escaping (TouchEvent) -> Void) {
+               onInput: @escaping (RemoteInput) -> Void) {
         self.wired = wired
         self.refresh = wired && highRefresh ? 120 : 60
         self.onStatus = onStatus
+        self.audio = audio
 
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.setDispatchQueue(DispatchQueue.main)
@@ -45,14 +48,14 @@ final class Session {
             return
         }
 
-        let sender = Sender(host: host, port: 9000)
+        let sender = Sender(endpoint: endpoint, pin: pin)
         sender.onReady = { [weak self] in
             DispatchQueue.main.async { self?.counter?.requestKeyframe() }
         }
         sender.onSize = { [weak self] w, h in
             DispatchQueue.main.async { self?.tabletResized(w, h) }
         }
-        sender.onTouch = { event in DispatchQueue.main.async { onTouch(event) } }
+        sender.onInput = { input in DispatchQueue.main.async { onInput(input) } }
         sender.onStatus = { [weak self] text in
             DispatchQueue.main.async { self?.connected = text == "Connected" }
             onStatus(text)
@@ -82,7 +85,8 @@ final class Session {
                 let (stream, counter) = try await startCapture(
                     displayID: id, width: self.width, height: self.height,
                     fps: Int32(self.wired ? self.refresh : 30),
-                    bitrate: self.wired ? (self.refresh > 60 ? 40_000_000 : 25_000_000) : 5_000_000)
+                    bitrate: self.wired ? (self.refresh > 60 ? 40_000_000 : 25_000_000) : 5_000_000,
+                    audio: self.audio)
                 guard g == self.generation, !self.cancelled, !self.paused else {
                     counter.stop()
                     try? await stream.stopCapture()
@@ -91,6 +95,7 @@ final class Session {
                 counter.encoder.onPacket = { [weak sender = self.sender] data, isKey in
                     sender?.send(data, isKey: isKey)
                 }
+                counter.onAudio = { [weak sender = self.sender] pcm in sender?.sendAudio(pcm) }
                 counter.onStopped = { [weak self] in
                     DispatchQueue.main.async {
                         guard let self, g == self.generation, !self.paused else { return }

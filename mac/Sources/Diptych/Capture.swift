@@ -1,5 +1,6 @@
 import Foundation
 import ScreenCaptureKit
+import CoreAudio
 import CoreMedia
 import CoreVideo
 import QuartzCore
@@ -14,6 +15,7 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lastEncode = CACurrentMediaTime()
     private var repeatTimer: DispatchSourceTimer?
     var onStopped: (() -> Void)?
+    var onAudio: ((Data) -> Void)?
 
     init(encoder: H264Encoder) {
         self.encoder = encoder
@@ -55,6 +57,10 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate {
     func stream(_ stream: SCStream,
                 didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
                 of type: SCStreamOutputType) {
+        if type == .audio {
+            if let pcm = pcm16(sampleBuffer) { onAudio?(pcm) }
+            return
+        }
         guard type == .screen else { return }
         guard let arr = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]],
@@ -75,6 +81,26 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    /// ScreenCaptureKit delivers 32-bit float; the tablet wants interleaved 16-bit stereo.
+    private func pcm16(_ sb: CMSampleBuffer) -> Data? {
+        try? sb.withAudioBufferList { list, _ -> Data in
+            guard list.count > 0 else { return Data() }
+            let first = UnsafeBufferPointer<Float32>(list[0])
+            let planar = list.count > 1
+            let second = planar ? UnsafeBufferPointer<Float32>(list[1]) : first
+            let frames = planar ? min(first.count, second.count) : first.count / 2
+            var out = [Int16]()
+            out.reserveCapacity(frames * 2)
+            for i in 0..<frames {
+                let left = planar ? first[i] : first[i * 2]
+                let right = planar ? second[i] : first[i * 2 + 1]
+                out.append(Int16(max(-1, min(1, left)) * 32767))
+                out.append(Int16(max(-1, min(1, right)) * 32767))
+            }
+            return out.withUnsafeBufferPointer { Data(buffer: $0) }
+        }
+    }
+
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         print("stream stopped:", error)
         onStopped?()
@@ -82,7 +108,8 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate {
 }
 
 func startCapture(displayID: CGDirectDisplayID,
-                  width: Int, height: Int, fps: Int32, bitrate: Int = 5_000_000) async throws -> (SCStream, FrameCounter) {
+                  width: Int, height: Int, fps: Int32, bitrate: Int = 5_000_000,
+                  audio: Bool = false) async throws -> (SCStream, FrameCounter) {
     let content = try await SCShareableContent.excludingDesktopWindows(
         false, onScreenWindowsOnly: true)
     guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) else {
@@ -98,12 +125,21 @@ func startCapture(displayID: CGDirectDisplayID,
     config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     config.showsCursor = true
     config.queueDepth = 3
+    if audio {
+        config.capturesAudio = true
+        config.sampleRate = 48_000
+        config.channelCount = 2
+        config.excludesCurrentProcessAudio = true
+    }
 
     let encoder = try H264Encoder(width: Int32(width), height: Int32(height),
                                   fps: Int(fps), bitrate: bitrate)
     let counter = FrameCounter(encoder: encoder)
     let stream = SCStream(filter: filter, configuration: config, delegate: counter)
     try stream.addStreamOutput(counter, type: .screen, sampleHandlerQueue: counter.queue)
+    if audio {
+        try stream.addStreamOutput(counter, type: .audio, sampleHandlerQueue: counter.queue)
+    }
     try await stream.startCapture()
     return (stream, counter)
 }

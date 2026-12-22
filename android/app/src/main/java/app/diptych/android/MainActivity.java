@@ -5,8 +5,13 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -35,12 +40,18 @@ import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Collections;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 public class MainActivity extends Activity implements SurfaceHolder.Callback {
     static final int PORT = 9000;
@@ -118,10 +129,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
         col.addView(text(usb()
                 ? "Connect the cable, then press Connect in the Mac menu bar."
-                : "Enter this address in the Mac app: " + ips(), 16, MUTED, false), spaced(12));
+                : "PIN for the Mac app: " + pin() + "\nThe Mac finds this tablet by itself. Address if needed: "
+                        + ips(), 16, MUTED, false), spaced(12));
 
         col.addView(toggle("Start automatically when the app opens", "auto"), spaced(24));
         col.addView(toggle("Show performance statistics", "stats"), spaced(8));
+        col.addView(toggle("Show shortcut bar", "bar"), spaced(8));
         col.addView(choice("Start", true, v -> showStream()), spaced(24));
 
         FrameLayout center = new FrameLayout(this);
@@ -161,6 +174,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         root.addView(status, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
+        if (prefs.getBoolean("bar", false)) addShortcutBar(root);
         blank = new View(this);
         blank.setBackgroundColor(0xFF000000);
         blank.setVisibility(View.GONE);
@@ -168,6 +182,25 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         root.setOnTouchListener(new Touch());
         setContentView(root);
         wakeWithMac(true);
+    }
+
+    /** A few Mac keys that are hard to do by touch. The Mac accepts only these names. */
+    private void addShortcutBar(FrameLayout root) {
+        String[][] keys = {{"Esc", "esc"}, {"Tab", "tab"}, {"\u2318C", "copy"}, {"\u2318V", "paste"},
+                {"\u2318Z", "undo"}, {"Apps", "apps"}, {"Mission", "mission"}, {"Search", "search"}};
+        LinearLayout bar = new LinearLayout(this);
+        for (String[] key : keys) {
+            Button b = choice(key[0], false, v -> send("B " + key[1]));
+            b.setTextSize(13);
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            bar.addView(b, weight());
+        }
+        bar.setAlpha(0.75f);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        p.setMargins(dp(48), 0, dp(48), dp(8));
+        root.addView(bar, p);
     }
 
     /** Lets the Mac switch this screen back on, and asks the panel for its fastest refresh. */
@@ -218,8 +251,39 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     + Math.round(y / Math.max(1, v.getHeight()) * 10000);
         }
 
+        private boolean penDown;
+
+        /** The pen wins over any finger or palm that is also on the screen. */
+        private boolean pen(View v, MotionEvent e) {
+            int i = 0;
+            while (i < e.getPointerCount() && e.getToolType(i) != MotionEvent.TOOL_TYPE_STYLUS) i++;
+            if (i == e.getPointerCount()) return false;
+            v.removeCallbacks(longPress);
+            if (state == DRAG) send("T U " + at(v, lastX, lastY));
+            state = DONE;
+            int action = e.getActionMasked();
+            boolean mine = e.getActionIndex() == i;
+            String kind = null;
+            if (action == MotionEvent.ACTION_DOWN || (action == MotionEvent.ACTION_POINTER_DOWN && mine)) {
+                penDown = true;
+                kind = "D";
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                    || (action == MotionEvent.ACTION_POINTER_UP && mine)) {
+                penDown = false;
+                kind = "U";
+            } else if (action == MotionEvent.ACTION_MOVE && penDown) {
+                kind = "M";
+            }
+            if (kind != null) {
+                send("P " + kind + " " + at(v, e.getX(i), e.getY(i)) + " "
+                        + Math.round(Math.min(1f, e.getPressure(i)) * 1000));
+            }
+            return true;
+        }
+
         @Override
         public boolean onTouch(View v, MotionEvent e) {
+            if (pen(v, e)) return true;
             float x = e.getX(), y = e.getY();
             if (e.getPointerCount() > 1) {
                 x = (x + e.getX(1)) / 2;
@@ -409,18 +473,88 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         return sb.toString().trim();
     }
 
+    /** Six digits, created once. Wi-Fi connections must prove they know it. */
+    private String pin() {
+        String p = prefs.getString("pin", null);
+        if (p == null) {
+            p = String.format(java.util.Locale.ROOT, "%06d", new SecureRandom().nextInt(1_000_000));
+            prefs.edit().putString("pin", p).apply();
+        }
+        return p;
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) sb.append(String.format(java.util.Locale.ROOT, "%02x", b & 0xFF));
+        return sb.toString();
+    }
+
+    private String proof(String text) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(pin().getBytes("US-ASCII"), "HmacSHA256"));
+        return hex(mac.doFinal(text.getBytes("US-ASCII")));
+    }
+
+    /** Both sides prove they know the PIN without sending it. The stream itself is not encrypted. */
+    private boolean authenticate(Socket sock) {
+        try {
+            byte[] random = new byte[16];
+            new SecureRandom().nextBytes(random);
+            String nonce = hex(random);
+            sock.setSoTimeout(5000);
+            sock.getOutputStream().write(("A " + nonce + "\n").getBytes("US-ASCII"));
+            // Unbuffered on purpose: nothing after this packet may be consumed here.
+            DataInputStream in = new DataInputStream(sock.getInputStream());
+            if (in.readInt() != 97) return false;
+            byte[] body = new byte[97];
+            in.readFully(body);
+            if (body[0] != 'H') return false;
+            String theirs = new String(body, 1, 32, "US-ASCII");
+            byte[] given = new String(body, 33, 64, "US-ASCII").getBytes("US-ASCII");
+            if (!MessageDigest.isEqual(given, proof("mac" + nonce + theirs).getBytes("US-ASCII"))) return false;
+            sock.getOutputStream().write(("K " + proof("tab" + theirs + nonce) + "\n").getBytes("US-ASCII"));
+            sock.setSoTimeout(0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Announces the tablet on the network so the Mac can find it. */
+    private NsdManager.RegistrationListener announce() {
+        NsdServiceInfo info = new NsdServiceInfo();
+        info.setServiceName("Diptych");
+        info.setServiceType("_diptych._tcp");
+        info.setPort(PORT);
+        NsdManager.RegistrationListener listener = new NsdManager.RegistrationListener() {
+            @Override public void onServiceRegistered(NsdServiceInfo s) { }
+            @Override public void onRegistrationFailed(NsdServiceInfo s, int code) { }
+            @Override public void onServiceUnregistered(NsdServiceInfo s) { }
+            @Override public void onUnregistrationFailed(NsdServiceInfo s, int code) { }
+        };
+        ((NsdManager) getSystemService(NSD_SERVICE)).registerService(info, NsdManager.PROTOCOL_DNS_SD, listener);
+        return listener;
+    }
+
     private void serve(Surface surface, boolean usb, AtomicBoolean run) {
+        NsdManager.RegistrationListener announced = null;
         try (ServerSocket ss = new ServerSocket()) {
             ss.setReuseAddress(true);
             // USB mode listens on loopback only, so nothing on the network can connect.
             ss.bind(usb ? new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT)
                     : new InetSocketAddress(PORT));
             server = ss;
+            if (!usb) announced = announce();
             while (run.get()) {
-                setStatus(usb ? "Waiting for Mac (USB)" : "Waiting for Mac\n" + ips() + " : " + PORT);
+                setStatus(usb ? "Waiting for Mac (USB)" : "Waiting for Mac\nPIN " + pin() + "\n" + ips());
                 Socket sock = ss.accept();
-                client = sock;
                 sock.setTcpNoDelay(true);
+                if (!usb && !authenticate(sock)) {
+                    sock.close();
+                    Thread.sleep(2000);     // slows down PIN guessing
+                    continue;
+                }
+                client = sock;
                 setStatus("");
                 setBlank(false);
                 sendSize();
@@ -428,6 +562,48 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             }
         } catch (Exception e) {
             if (run.get()) setStatus("Server error: " + e);
+        } finally {
+            if (announced != null) {
+                try {
+                    ((NsdManager) getSystemService(NSD_SERVICE)).unregisterService(announced);
+                } catch (Exception ignored) { }
+            }
+        }
+    }
+
+    /** Plays 48 kHz stereo PCM on its own thread, so sound never blocks the picture. */
+    private static final class Player extends Thread {
+        private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(8);
+
+        /** Drops the oldest packet when behind, to keep the delay short. */
+        void add(byte[] packet) {
+            while (!queue.offer(packet)) queue.poll();
+        }
+
+        @Override
+        public void run() {
+            AudioTrack track = null;
+            try {
+                int min = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO,
+                        AudioFormat.ENCODING_PCM_16BIT);
+                track = new AudioTrack.Builder()
+                        .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA).build())
+                        .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000)
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+                        .setBufferSizeInBytes(Math.max(min * 2, 19200))
+                        .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                        .build();
+                track.play();
+                while (!isInterrupted()) {
+                    byte[] p = queue.take();
+                    track.write(p, 1, (p.length - 1) & ~3);     // byte 0 is the marker
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (track != null) track.release();
+            }
         }
     }
 
@@ -437,6 +613,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     private void handle(Socket s, Surface surface, AtomicBoolean run) {
         MediaCodec codec = null;
+        Player player = null;
         try (Socket sock = s) {
             DataInputStream in = new DataInputStream(
                     new BufferedInputStream(sock.getInputStream(), 1 << 16));
@@ -499,6 +676,14 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     setBlank(true);
                     continue;
                 }
+                if (len > 1 && data[0] == 'a') {
+                    if (player == null) {
+                        player = new Player();
+                        player.start();
+                    }
+                    player.add(data);
+                    continue;
+                }
                 stRx.incrementAndGet();
                 if (!gotKey) {
                     if (!hasSps(data)) continue;
@@ -520,6 +705,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         } catch (Exception e) {
             if (run.get()) setStatus("Connection ended");
         } finally {
+            if (player != null) player.interrupt();
             setBlank(false);
             if (codec != null) {
                 try { codec.stop(); codec.release(); } catch (Exception ignored) { }

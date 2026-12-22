@@ -153,13 +153,32 @@ allow Diptych under Privacy & Security, Accessibility.
 | Drag | Drag with the left button |
 | Long press | Right click |
 | Two fingers | Scroll |
+| Stylus | Draw or drag; pressure is passed to apps that read it |
+
+*Show shortcut bar* on the tablet adds Esc, Tab, copy, paste, undo, app switcher,
+Mission Control and Spotlight buttons.
 
 **Lock and sleep.** When the Mac locks or its displays sleep, streaming pauses.
 Over USB the tablet screen switches off and comes back on unlock; over Wi-Fi it
 turns black.
 
-For Wi-Fi, choose it on the tablet, type the address it shows into the Mac app
-and connect.
+For Wi-Fi, choose it on the tablet, type the PIN it shows into the Mac app and
+connect.
+
+## Wi-Fi, PIN and starting by itself
+
+In Wi-Fi mode the tablet announces itself on the network and shows a six digit
+PIN. Enter the PIN once in the Mac app; the IP address is optional. Both sides
+prove they know the PIN before anything is shown or any input is accepted. The
+video is not encrypted, so use Wi-Fi mode on networks you trust.
+
+*Open at login* and *Connect automatically* in the menu make plugging in the
+cable enough to get the second screen.
+
+## Sound
+
+*Play Mac sound on tablet* (off by default) sends the system audio along with the
+picture. The Mac keeps playing too, so lower its volume.
 
 ## Troubleshooting
 
@@ -189,7 +208,7 @@ been run against a real Linux or Windows desktop.
 
 ```bash
 python3 host/diptych_host.py usb
-python3 host/diptych_host.py 192.168.1.20 --offset 1920,0
+python3 host/diptych_host.py 192.168.1.20 --pin 123456 --offset 1920,0
 ```
 
 It does not create a virtual monitor. For an extended desktop you need one from
@@ -198,13 +217,13 @@ a driver on Windows or a virtual output on X11. Wayland is not supported.
 ## Limitations
 
 - The virtual display uses a private Apple API that can change in any release.
-- Traffic is not encrypted or authenticated. Use Wi-Fi mode on trusted networks only.
-- Touch has no pinch zoom and no pen pressure.
+- Video, sound and input are not encrypted. Use Wi-Fi mode on trusted networks only.
+- Touch has no pinch zoom. Pen tilt is not sent.
 
 ## Roadmap
 
-- Pen input with pressure
-- Finding the tablet on the network automatically
+- Pen tilt
+- Encrypted Wi-Fi link
 - Saved display positions
 
 ## Credits

@@ -9,6 +9,9 @@ A second (extended) screen needs a virtual monitor provided by the OS; this
 script captures whatever region you point it at.
 """
 import argparse
+import hashlib
+import hmac
+import os
 import re
 import socket
 import struct
@@ -65,9 +68,25 @@ def access_units(stream):
         del buf[:marks[-1]]
 
 
+def authenticate(sock, pin):
+    """Wi-Fi only: prove we know the tablet's PIN and check that it does too."""
+    def proof(text):
+        return hmac.new(pin.encode(), text.encode(), hashlib.sha256).hexdigest()
+
+    lines = sock.makefile("rb")
+    tag, theirs = lines.readline().decode().split()
+    ours = os.urandom(16).hex()
+    body = b"H" + ours.encode() + proof("mac" + theirs + ours).encode()
+    sock.sendall(struct.pack(">I", len(body)) + body)
+    reply = lines.readline().decode().split()
+    if tag != "A" or reply != ["K", proof("tab" + ours + theirs)]:
+        sys.exit("Wrong PIN")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("host", help="tablet IP, or 'usb' to use adb forward")
+    parser.add_argument("--pin", help="PIN shown on the tablet (Wi-Fi only)")
     parser.add_argument("--size", default="1920x1200")
     parser.add_argument("--offset", default="0,0", help="top-left corner of the region, X,Y")
     parser.add_argument("--display", default=":0.0", help="X11 display (Linux)")
@@ -78,6 +97,9 @@ def main():
     args = parser.parse_args()
 
     host = args.host
+    wired = host == "usb"
+    if not wired and not args.pin:
+        parser.error("--pin is required over Wi-Fi")
     if host == "usb":
         forward = f"tcp:{args.port}"
         subprocess.run(["adb", "forward", forward, forward], check=True)
@@ -87,6 +109,8 @@ def main():
 
     with socket.create_connection((host, args.port), timeout=10) as sock:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if not wired:
+            authenticate(sock, args.pin)
         proc = subprocess.Popen(ffmpeg_command(args), stdout=subprocess.PIPE)
         print(f"Streaming to {host}:{args.port}. Press Ctrl+C to stop.")
         try:

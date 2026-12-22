@@ -25,6 +25,42 @@ struct TouchEvent {
     }
 }
 
+/// Anything the tablet asks the Mac to do.
+enum RemoteInput {
+    case touch(TouchEvent)
+    case pen(PenEvent)
+    case shortcut(String)
+
+    init?(parts: [Substring]) {
+        if let t = TouchEvent(parts: parts) {
+            self = .touch(t)
+        } else if let p = PenEvent(parts: parts) {
+            self = .pen(p)
+        } else if parts.count == 2, parts[0] == "B" {
+            self = .shortcut(String(parts[1]))
+        } else {
+            return nil
+        }
+    }
+}
+
+/// "P <D|M|U> <x> <y> <pressure 0...1000>"
+struct PenEvent {
+    var kind: TouchEvent.Kind
+    var x: Int
+    var y: Int
+    var pressure: Double
+
+    init?(parts: [Substring]) {
+        guard parts.count == 5, parts[0] == "P", let kind = TouchEvent.Kind(rawValue: String(parts[1])),
+              let x = Int(parts[2]), let y = Int(parts[3]), let p = Int(parts[4]) else { return nil }
+        self.kind = kind
+        self.x = min(max(x, 0), 10000)
+        self.y = min(max(y, 0), 10000)
+        self.pressure = Double(min(max(p, 0), 1000)) / 1000
+    }
+}
+
 /// Turns tablet touches into mouse events on the virtual display. Needs Accessibility permission.
 final class TouchInjector {
     private var asked = false
@@ -33,7 +69,15 @@ final class TouchInjector {
     private var clicks: Int64 = 1
     private var pressed = false
 
-    func handle(_ e: TouchEvent, on display: CGDirectDisplayID) {
+    /// Only these keys can be triggered from the tablet: name -> (key code, modifiers).
+    private let shortcuts: [String: (CGKeyCode, CGEventFlags)] = [
+        "esc": (53, []), "tab": (48, []),
+        "copy": (8, .maskCommand), "paste": (9, .maskCommand), "undo": (6, .maskCommand),
+        "apps": (48, .maskCommand), "search": (49, .maskCommand),
+        "mission": (126, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
+    ]
+
+    func handle(_ input: RemoteInput, on display: CGDirectDisplayID) {
         guard AXIsProcessTrusted() else {
             if !asked {
                 asked = true
@@ -42,9 +86,57 @@ final class TouchInjector {
             }
             return
         }
+        switch input {
+        case .touch(let e): touch(e, on: display)
+        case .pen(let e): pen(e, on: display)
+        case .shortcut(let name): press(name)
+        }
+    }
+
+    private func point(_ x: Int, _ y: Int, on display: CGDirectDisplayID) -> CGPoint {
         let b = CGDisplayBounds(display)
-        let p = CGPoint(x: b.minX + CGFloat(e.x) / 10000 * (b.width - 1),
-                        y: b.minY + CGFloat(e.y) / 10000 * (b.height - 1))
+        return CGPoint(x: b.minX + CGFloat(x) / 10000 * (b.width - 1),
+                       y: b.minY + CGFloat(y) / 10000 * (b.height - 1))
+    }
+
+    private func press(_ name: String) {
+        guard let (code, flags) = shortcuts[name] else { return }
+        // The app switcher stays open unless it also sees the Command key itself go up.
+        let holdCommand = name == "apps"
+        if holdCommand { key(55, down: true, flags: .maskCommand) }
+        key(code, down: true, flags: flags)
+        key(code, down: false, flags: flags)
+        if holdCommand { key(55, down: false, flags: []) }
+    }
+
+    private func key(_ code: CGKeyCode, down: Bool, flags: CGEventFlags) {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+        event?.flags = flags
+        event?.post(tap: .cghidEventTap)
+    }
+
+    /// A left button drag that also carries the pen pressure, for apps that read it.
+    private func pen(_ e: PenEvent, on display: CGDirectDisplayID) {
+        let p = point(e.x, e.y, on: display)
+        let type: CGEventType
+        switch e.kind {
+        case .down: type = .leftMouseDown; pressed = true; clicks = 1; lastPoint = p
+        case .move: type = pressed ? .leftMouseDragged : .mouseMoved
+        case .up:
+            guard pressed else { return }
+            type = .leftMouseUp; pressed = false
+        default: return
+        }
+        let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
+        event?.setIntegerValueField(.mouseEventClickState, value: 1)
+        event?.setIntegerValueField(.mouseEventSubtype, value: 1)     // tablet point
+        event?.setDoubleValueField(.mouseEventPressure, value: e.pressure)
+        event?.setDoubleValueField(.tabletEventPointPressure, value: e.pressure)
+        event?.post(tap: .cghidEventTap)
+    }
+
+    private func touch(_ e: TouchEvent, on display: CGDirectDisplayID) {
+        let p = point(e.x, e.y, on: display)
         switch e.kind {
         case .down:
             let again = Date().timeIntervalSince(lastDown) < NSEvent.doubleClickInterval

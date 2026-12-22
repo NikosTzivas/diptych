@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import CryptoKit
 
 /// One second of numbers from both ends of the link.
 struct LinkStats {
@@ -14,8 +15,11 @@ struct LinkStats {
 
 /// TCP client: 4-byte big-endian length + one Annex B H.264 frame.
 final class Sender {
-    private let host: NWEndpoint.Host
-    private let port: NWEndpoint.Port
+    private let endpoint: NWEndpoint
+    private let pin: String?            // nil over USB; Wi-Fi proves both ends know it
+    private var nonceTablet = ""
+    private var nonceMac = ""
+    private var proofSent = false
     private let q = DispatchQueue(label: "sender")
     private var conn: NWConnection?
     private var ready = false
@@ -26,16 +30,16 @@ final class Sender {
     var onStatus: ((String) -> Void)?
     var onStats: ((LinkStats) -> Void)?
     var onSize: ((Int, Int) -> Void)?
-    var onTouch: ((TouchEvent) -> Void)?
+    var onInput: ((RemoteInput) -> Void)?
     private var asleep = false
     private var incoming = ""
     private var sentFrames = 0
     private var sentBytes = 0
     private var windowStart = Date()
 
-    init(host: String, port: UInt16) {
-        self.host = NWEndpoint.Host(host)
-        self.port = NWEndpoint.Port(rawValue: port)!
+    init(endpoint: NWEndpoint, pin: String?) {
+        self.endpoint = endpoint
+        self.pin = pin
     }
 
     /// Drops any current connection and connects again, so the tablet starts a new decoder.
@@ -75,22 +79,23 @@ final class Sender {
         guard !stopped, conn == nil else { return }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
-        let c = NWConnection(host: host, port: port, using: NWParameters(tls: nil, tcp: tcp))
+        let c = NWConnection(to: endpoint, using: NWParameters(tls: nil, tcp: tcp))
         conn = c
         c.stateUpdateHandler = { [weak self] state in
             guard let self, c === self.conn else { return }
             switch state {
             case .ready:
-                self.ready = true
-                self.inflight = 0
-                self.dropped = false
+                self.ready = false
+                self.proofSent = false
                 self.incoming = ""
-                self.sentFrames = 0
-                self.sentBytes = 0
-                self.windowStart = Date()
-                self.onStatus?("Connected")
                 self.watch(c)
-                if self.asleep { self.sendSleep() } else { self.onReady?() }
+                if self.pin == nil {
+                    self.open()
+                } else {
+                    self.q.asyncAfter(deadline: .now() + 5) {
+                        if c === self.conn && !self.ready { self.retry(c) }
+                    }
+                }
             case .failed, .waiting:
                 self.retry(c)
             default:
@@ -98,6 +103,43 @@ final class Sender {
             }
         }
         c.start(queue: q)
+    }
+
+    /// The link is usable: over USB at once, over Wi-Fi after the PIN check.
+    private func open() {
+        ready = true
+        inflight = 0
+        dropped = false
+        sentFrames = 0
+        sentBytes = 0
+        windowStart = Date()
+        onStatus?("Connected")
+        if asleep { sendSleep() } else { onReady?() }
+    }
+
+    private func proof(_ text: String) -> String {
+        let key = SymmetricKey(data: Data((pin ?? "").utf8))
+        return HMAC<SHA256>.authenticationCode(for: Data(text.utf8), using: key)
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// "A <nonce>" from the tablet, our proof back, then "K <proof>" from the tablet.
+    private func handshake(_ parts: [Substring]) {
+        guard pin != nil, let c = conn, parts.count == 2 else { return }
+        if parts[0] == "A" && !proofSent {
+            nonceTablet = String(parts[1])
+            nonceMac = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+            var body = Data([0x48])     // "H"
+            body.append(contentsOf: nonceMac.utf8)
+            body.append(contentsOf: proof("mac" + nonceTablet + nonceMac).utf8)
+            var len = UInt32(body.count).bigEndian
+            var packet = Data(bytes: &len, count: 4)
+            packet.append(body)
+            proofSent = true
+            c.send(content: packet, completion: .contentProcessed { _ in })
+        } else if parts[0] == "K" && proofSent && String(parts[1]) == proof("tab" + nonceMac + nonceTablet) {
+            open()
+        }
     }
 
     /// The tablet sends one statistics line per second. EOF or an error means it went away.
@@ -114,8 +156,13 @@ final class Sender {
         while let end = incoming.firstIndex(of: "\n") {
             let parts = incoming[..<end].split(separator: " ")
             incoming.removeSubrange(...end)
-            if let touch = TouchEvent(parts: parts) {
-                onTouch?(touch)
+            // Nothing from an unverified tablet is obeyed, above all not touches.
+            if !ready {
+                handshake(parts)
+                continue
+            }
+            if let input = RemoteInput(parts: parts) {
+                onInput?(input)
                 continue
             }
             if parts.count == 3, parts[0] == "O", let w = Int(parts[1]), let h = Int(parts[2]) {
@@ -140,10 +187,23 @@ final class Sender {
     private func retry(_ c: NWConnection) {
         guard c === conn else { return }
         conn = nil
+        let refused = proofSent && !ready
         ready = false
         c.cancel()
-        onStatus?("Waiting for tablet")
+        onStatus?(refused ? "Wrong PIN?" : "Waiting for tablet")
         q.asyncAfter(deadline: .now() + 2) { self.connect() }
+    }
+
+    /// Sound packets start with "a"; video always starts with a zero byte.
+    func sendAudio(_ pcm: Data) {
+        q.async {
+            guard self.ready, !self.asleep, !pcm.isEmpty, self.inflight <= 6, let c = self.conn else { return }
+            var len = UInt32(pcm.count + 1).bigEndian
+            var packet = Data(bytes: &len, count: 4)
+            packet.append(0x61)
+            packet.append(pcm)
+            c.send(content: packet, completion: .contentProcessed { _ in })
+        }
     }
 
     func send(_ frame: Data, isKey: Bool) {
