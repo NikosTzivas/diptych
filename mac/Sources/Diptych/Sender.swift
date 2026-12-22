@@ -33,6 +33,7 @@ final class Sender {
     var onInput: ((RemoteInput) -> Void)?
     private var asleep = false
     private var audioGain: Float = 0    // 0 = the Mac plays its sound elsewhere
+    private var audioInflight = 0
     private var incoming = ""
     private var sentFrames = 0
     private var sentBytes = 0
@@ -110,6 +111,7 @@ final class Sender {
     private func open() {
         ready = true
         inflight = 0
+        audioInflight = 0
         dropped = false
         sentFrames = 0
         sentBytes = 0
@@ -203,7 +205,8 @@ final class Sender {
     func sendAudio(_ pcm: Data) {
         q.async {
             let gain = self.audioGain
-            guard gain > 0, self.ready, !self.asleep, !pcm.isEmpty, self.inflight <= 6, let c = self.conn else { return }
+            guard gain > 0, self.ready, !self.asleep, !pcm.isEmpty,
+                  self.audioInflight < 10, let c = self.conn else { return }
             var len = UInt32(pcm.count + 1).bigEndian
             var packet = Data(bytes: &len, count: 4)
             packet.append(0x61)
@@ -215,7 +218,12 @@ final class Sender {
                 }
             }
             packet.append(samples)
-            c.send(content: packet, completion: .contentProcessed { _ in })
+            // Counted apart from video, so a busy picture does not punch holes in the sound.
+            self.audioInflight += 1
+            c.send(content: packet, completion: .contentProcessed { [weak self] _ in
+                guard let self, c === self.conn else { return }
+                self.audioInflight -= 1
+            })
         }
     }
 

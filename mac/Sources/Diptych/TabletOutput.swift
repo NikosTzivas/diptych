@@ -4,14 +4,14 @@ import CoreAudio
 enum TabletOutput {
     private static let deviceUID = "app.diptych.audio.tablet"
 
-    /// 0 while another output is selected or the sound is muted.
-    static func gain() -> Float {
+    /// nil while another output is selected, 0 while muted.
+    static func gain() -> Float? {
         var device = AudioObjectID(0)
         guard read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice,
-                   kAudioObjectPropertyScopeGlobal, &device) else { return 0 }
+                   kAudioObjectPropertyScopeGlobal, &device) else { return nil }
         var uid: Unmanaged<CFString>?
         guard read(device, kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal, &uid),
-              let name = uid?.takeRetainedValue(), name as String == deviceUID else { return 0 }
+              let name = uid?.takeRetainedValue(), name as String == deviceUID else { return nil }
         var muted: UInt32 = 0
         var volume: Float32 = 1
         _ = read(device, kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput, &muted)

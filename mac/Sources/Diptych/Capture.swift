@@ -7,6 +7,7 @@ import QuartzCore
 
 final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "capture")
+    let audioQueue = DispatchQueue(label: "capture.audio", qos: .userInteractive)
     let encoder: H264Encoder
     private var frames = 0
     private var windowStart = CACurrentMediaTime()
@@ -138,7 +139,7 @@ func startCapture(displayID: CGDirectDisplayID,
     let stream = SCStream(filter: filter, configuration: config, delegate: counter)
     try stream.addStreamOutput(counter, type: .screen, sampleHandlerQueue: counter.queue)
     if audio {
-        try stream.addStreamOutput(counter, type: .audio, sampleHandlerQueue: counter.queue)
+        try stream.addStreamOutput(counter, type: .audio, sampleHandlerQueue: counter.audioQueue)
     }
     try await stream.startCapture()
     return (stream, counter)

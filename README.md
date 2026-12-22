@@ -184,7 +184,8 @@ cd mac
 
 This adds *Diptych Tablet* to the Mac's sound outputs. Choose it in the Sound
 menu and the sound plays on the tablet; choose the speakers to switch back. The
-volume keys work. While it is selected and no tablet is connected you hear
+volume keys work. To hear both at once, keep the speakers selected and turn on
+*Play sound on Mac and tablet together* in the menu. While *Diptych Tablet* is selected and no tablet is connected you hear
 nothing. `./install-audio-device.sh remove` takes it out again.
 
 ## Troubleshooting

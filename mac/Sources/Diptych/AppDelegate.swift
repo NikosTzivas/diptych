@@ -46,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         get { defaults.bool(forKey: "touch") }
         set { defaults.set(newValue, forKey: "touch") }
     }
+    private var soundOnBoth: Bool {
+        get { defaults.bool(forKey: "audio") }
+        set { defaults.set(newValue, forKey: "audio") }
+    }
     private var highRefresh: Bool {
         get { defaults.bool(forKey: "hz120") }
         set { defaults.set(newValue, forKey: "hz120") }
@@ -64,8 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !useUSB { discovery.start() }
         Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
-            guard let session = self?.session else { return }
-            session.setAudioGain(TabletOutput.gain())
+            guard let self, let session = self.session else { return }
+            // Diptych Tablet selected: tablet only. Speakers selected: both, if asked for.
+            session.setAudioGain(TabletOutput.gain() ?? (self.soundOnBoth ? 1 : 0))
         }
         linkTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             self?.checkLink()
@@ -104,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(menu, "Connect automatically", #selector(toggleAuto), on: autoConnect)
         add(menu, "Open at login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         add(menu, "Touch, pen and shortcuts from tablet", #selector(toggleTouch), on: touchEnabled)
+        add(menu, "Play sound on Mac and tablet together", #selector(toggleBoth), on: soundOnBoth)
         add(menu, "120 Hz over USB (experimental)", #selector(toggleRefresh), on: highRefresh)
         add(menu, "Display Settings...", #selector(openDisplays))
         add(menu, "Show Window", #selector(showWindow))
@@ -334,6 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func chooseWiFi() { useUSB = false; reconnectIfActive() }
     @objc private func toggleAuto() { autoConnect.toggle(); rebuildMenu() }
     @objc private func toggleTouch() { touchEnabled.toggle(); touch.release(); rebuildMenu() }
+    @objc private func toggleBoth() { soundOnBoth.toggle(); rebuildMenu() }
     @objc private func toggleRefresh() { highRefresh.toggle(); reconnectIfActive() }
     @objc private func toggleLogin() {
         do {

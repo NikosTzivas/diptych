@@ -573,7 +573,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** Plays 48 kHz stereo PCM on its own thread, so sound never blocks the picture. */
     private static final class Player extends Thread {
-        private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(8);
+        private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(10);
 
         /** Drops the oldest packet when behind, to keep the delay short. */
         void add(byte[] packet) {
@@ -584,6 +584,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         public void run() {
             AudioTrack track = null;
             try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
                 int min = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO,
                         AudioFormat.ENCODING_PCM_16BIT);
                 track = new AudioTrack.Builder()
@@ -592,12 +593,19 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                         .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000)
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-                        .setBufferSizeInBytes(Math.max(min * 2, 19200))
-                        .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                        .setBufferSizeInBytes(Math.max(min * 2, 28800))     // 150 ms
                         .build();
+                // 60 ms of silence in front, so small network delays do not become crackles.
+                byte[] cushion = new byte[11520];
+                track.write(cushion, 0, cushion.length);
                 track.play();
+                int underruns = 0;
                 while (!isInterrupted()) {
                     byte[] p = queue.take();
+                    if (track.getUnderrunCount() > underruns) {
+                        underruns = track.getUnderrunCount();
+                        track.write(cushion, 0, cushion.length);
+                    }
                     track.write(p, 1, (p.length - 1) & ~3);     // byte 0 is the marker
                 }
             } catch (Exception ignored) {
