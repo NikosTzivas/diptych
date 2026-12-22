@@ -377,7 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let distributed = DistributedNotificationCenter.default()
         // Delivered at once: a menu bar app is never the active one while the screen saver runs.
         for name in ["com.apple.screensaver.didstart", "com.apple.screensaver.didstop"] {
-            distributed.addObserver(self, selector: #selector(screenSaverChanged),
+            distributed.addObserver(self, selector: #selector(screenSaverChanged(_:)),
                                     name: Notification.Name(name), object: nil,
                                     suspensionBehavior: .deliverImmediately)
         }
@@ -393,11 +393,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var tabletOff = false
 
-    @objc private func screenSaverChanged() {
-        // Give the screen saver's windows a moment to appear or go away.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            self?.session?.restartCapture()
-        }
+    private var screenSaverRunning = false
+
+    /// The screen saver was seen to pause the stream (probably macOS reporting a lock), but
+    /// the tablet should show the screen saver like any other monitor.
+    @objc private func screenSaverChanged(_ note: Notification) {
+        screenSaverRunning = note.name.rawValue.hasSuffix("didstart")
+        if screenSaverRunning { applyScreenState() } else { checkLink() }
     }
 
     /// Sleep, a closed lid or a loose cable remove the adb tunnel, and macOS does not always
@@ -435,9 +437,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyScreenState() {
-        let off = screensAsleep || screenLocked
+        // With the screen saver up, only displays that are really asleep count.
+        let off = screenSaverRunning ? CGDisplayIsAsleep(CGMainDisplayID()) != 0
+                                     : screensAsleep || screenLocked
         guard off != tabletOff else { return }
         tabletOff = off
+        fputs("tablet off=\(off) locked=\(screenLocked) asleep=\(screensAsleep) saver=\(screenSaverRunning)\n", stderr)
         guard let session else { return }
         touch.release()
         if off { session.pause() } else { session.resume() }
