@@ -166,7 +166,7 @@ final class Sender {
                 continue
             }
             if parts.count == 2, parts[0] == "L", let ms = Int(parts[1]) {
-                SpeakerMirror.shared.report(tabletBuffer: ms)
+                SpeakerMirror.shared.report(tabletLatency: ms)
                 continue
             }
             if let input = RemoteInput(parts: parts) {

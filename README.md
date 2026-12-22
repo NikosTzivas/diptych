@@ -184,12 +184,13 @@ cd mac
 
 This adds *Diptych Tablet* to the Mac's sound outputs. Choose it in the Sound
 menu and the sound plays on the tablet; choose the speakers to switch back. The
-volume keys work. To hear it on the Mac as well, keep *Diptych Tablet* selected
-and turn on *Also play on the Mac speakers (synced)* in the menu bar. The app
-then plays the speakers late on purpose. *Measure sync with the microphone* sets
-the delay by listening to test clicks from both, and the slider fine-tunes it.
-The same menu can make the tablet the left or the right speaker.
-Video watched on the Mac will be slightly out of step with that delayed sound.
+volume keys work.
+
+While *Diptych Tablet* is selected and the app is connected, the Mac's speakers
+play as well, held back just enough to match the tablet. The menu bar offers
+*synced on both*, or *stereo across both*, where each device plays the side it
+is arranged on. A slider corrects the automatic delay by hand. For video or
+calls on the Mac, choose the speakers as output: then there is no delay at all.
 While *Diptych Tablet* is selected and no tablet is connected you hear
 nothing. `./install-audio-device.sh remove` takes it out again.
 

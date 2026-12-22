@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
@@ -576,7 +577,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         private static final int START = 1920;       // frames: 40 ms before playback begins
         private static final int HEADROOM = 2880;    // frames: 60 ms of slack, so the delay stays nearly constant
         private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(4);
-        static volatile int queuedMs = -1;           // sound waiting to be heard, for the Mac
+        static volatile int latencyMs = -1;          // until new sound is heard, for the Mac
 
         /** Drops the oldest packet when behind, to keep the delay short. */
         void add(byte[] packet) {
@@ -607,18 +608,24 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 }
                 track.play();
                 long written = 0;
+                AudioTimestamp stamp = new AudioTimestamp();
                 while (!isInterrupted()) {
                     byte[] p = queue.take();
                     long backlog = written - (track.getPlaybackHeadPosition() & 0xFFFFFFFFL);
                     if (backlog > start + HEADROOM) continue;    // too late: skip, do not fall behind
+                    // The timestamp says what has really left the speaker, mixer and hardware included.
+                    if (track.getTimestamp(stamp)) {
+                        long heard = stamp.framePosition + (System.nanoTime() - stamp.nanoTime) * 48 / 1_000_000;
+                        long ms = (written - heard) / 48;
+                        if (ms > 0 && ms < 600) latencyMs = (int) ms;
+                    }
                     int bytes = track.write(p, 1, (p.length - 1) & ~3);     // byte 0 is the marker
                     if (bytes < 0) break;
                     written += bytes / 4;
-                    queuedMs = (int) ((written - (track.getPlaybackHeadPosition() & 0xFFFFFFFFL)) / 48);
                 }
             } catch (Exception ignored) {
             } finally {
-                queuedMs = -1;
+                latencyMs = -1;
                 if (track != null) track.release();
             }
         }
@@ -675,7 +682,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                         int max = stLatMax.getAndSet(0);
                         // One line per second back to the computer, shown in its Statistics tab.
                         send("S " + rx + " " + dec + " " + drop + " " + avg + " " + max);
-                        if (Player.queuedMs >= 0) send("L " + Player.queuedMs);
+                        if (Player.latencyMs >= 0) send("L " + Player.latencyMs);
                         if (overlay) setStatus("rx " + rx + " | decoded " + dec + " | dropped " + drop
                                 + " | decode latency avg " + avg + " ms, max " + max + " ms");
                     }
