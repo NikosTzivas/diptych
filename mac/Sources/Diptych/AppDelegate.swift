@@ -61,6 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         get { defaults.double(forKey: "speakerDelay") }
         set { defaults.set(newValue, forKey: "speakerDelay") }
     }
+    /// How loud the tablet is when the Mac's volume is in the middle, in percent, set by ear.
+    private var tabletLoudness: Double {
+        get { defaults.object(forKey: "tabletLoudness") == nil ? 50 : defaults.double(forKey: "tabletLoudness") }
+        set { defaults.set(newValue, forKey: "tabletLoudness") }
+    }
+    private let loudnessLabel = NSTextField(labelWithString: "")
     private var shownSoundMode = 0
     private var wasBoth = false
     /// 0 = Mac only, 1 = tablet only, 2 = both.
@@ -129,9 +135,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(menu, "Sound: Mac only", #selector(soundMac), on: shownSoundMode == 0)
         add(menu, "Sound: tablet only", #selector(soundTablet), on: shownSoundMode == 1)
         add(menu, "Sound: Mac and tablet", #selector(soundBoth), on: shownSoundMode == 2)
+        if shownSoundMode != 0 {
+            updateLoudnessLabel()
+            addSlider(menu, loudnessLabel, value: tabletLoudness, from: 10, to: 100,
+                      action: #selector(loudnessChanged(_:)))
+        }
         if shownSoundMode == 2 {
             add(menu, "Stereo, one side on each", #selector(toggleStereo), on: stereo)
-            addSyncSlider(menu)
+            updateSyncLabel()
+            addSlider(menu, syncLabel, value: speakerDelay, from: 0, to: 200,
+                      action: #selector(syncChanged(_:)))
         }
         add(menu, "120 Hz over USB (experimental)", #selector(toggleRefresh), on: highRefresh)
         add(menu, "Display Settings...", #selector(openDisplays))
@@ -162,7 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // In stereo, the side follows where the tablet's screen is arranged.
         let tabletChannel: Int? = both && stereo ? (tabletIsOnTheRight() ? 1 : 0) : nil
-        session?.setAudio(gain: TabletOutput.gain(level: level, curveOf: speakers), channel: tabletChannel)
+        session?.setAudio(gain: TabletOutput.gain(level: level, atHalf: Float(tabletLoudness / 100)), channel: tabletChannel)
         SpeakerMirror.shared.update(on: both, gain: level > 0 ? 1 : 0, delayMs: speakerDelay,
                                     device: speakers, channel: tabletChannel.map { 1 - $0 })
         if soundMode != shownSoundMode { rebuildMenu() }
@@ -199,15 +212,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func toggleStereo() { stereo.toggle(); rebuildMenu() }
 
-    private func addSyncSlider(_ menu: NSMenu) {
+    private func updateLoudnessLabel() {
+        loudnessLabel.stringValue = "Tablet loudness \(Int(tabletLoudness)) %"
+    }
+
+    @objc private func loudnessChanged(_ slider: NSSlider) {
+        tabletLoudness = slider.doubleValue.rounded()
+        updateLoudnessLabel()
+    }
+
+    private func addSlider(_ menu: NSMenu, _ label: NSTextField, value: Double,
+                           from: Double, to: Double, action: Selector) {
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 46))
-        syncLabel.removeFromSuperview()
-        syncLabel.frame = NSRect(x: 20, y: 24, width: 230, height: 18)
-        updateSyncLabel()
-        let slider = NSSlider(value: speakerDelay, minValue: 0, maxValue: 200,
-                              target: self, action: #selector(syncChanged(_:)))
+        label.removeFromSuperview()
+        label.frame = NSRect(x: 20, y: 24, width: 230, height: 18)
+        let slider = NSSlider(value: value, minValue: from, maxValue: to, target: self, action: action)
         slider.frame = NSRect(x: 20, y: 2, width: 220, height: 20)
-        box.addSubview(syncLabel)
+        box.addSubview(label)
         box.addSubview(slider)
         let i = NSMenuItem()
         i.view = box

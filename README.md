@@ -186,7 +186,9 @@ This adds *Diptych Tablet* to the Mac's sound outputs. The Diptych menu bar icon
 then offers three choices: *Mac only*, *tablet only*, or *Mac and tablet*. On
 both, the Mac's volume keys move the two together, and *Stereo* gives each
 device the side it is arranged on. If the two are heard apart, move *Speaker
-delay*. The tablet's own volume buttons set the balance between them. Choosing
+delay*. *Tablet
+loudness* sets how loud the tablet stays at lower volumes: keep the tablet's own
+volume at maximum, put the Mac's volume in the middle and match them by ear. Choosing
 *Diptych Tablet* with no tablet connected gives silence.
 `./install-audio-device.sh remove` takes it out again.
 
