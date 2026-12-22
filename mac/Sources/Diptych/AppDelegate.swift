@@ -61,14 +61,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         get { defaults.double(forKey: "speakerDelay") }
         set { defaults.set(newValue, forKey: "speakerDelay") }
     }
-    /// How loud the tablet is when the Mac's volume is in the middle, in percent, set by ear.
-    private var tabletLoudness: Double {
-        get { defaults.object(forKey: "tabletLoudness") == nil ? 50 : defaults.double(forKey: "tabletLoudness") }
-        set { defaults.set(newValue, forKey: "tabletLoudness") }
+    /// Where the Mac's own speakers stay while both play, in percent. Lowered by ear until
+    /// they match the tablet; the volume keys then scale both by the same amount.
+    private var speakerLevel: Double {
+        get { defaults.object(forKey: "speakerLevel") == nil ? 60 : defaults.double(forKey: "speakerLevel") }
+        set { defaults.set(newValue, forKey: "speakerLevel") }
+    }
+    /// The speakers' own volume from before both started playing, to put back afterwards.
+    private var savedSpeakerLevel: Float? {
+        get { defaults.object(forKey: "savedSpeakerLevel") as? Float }
+        set {
+            if let newValue { defaults.set(newValue, forKey: "savedSpeakerLevel") }
+            else { defaults.removeObject(forKey: "savedSpeakerLevel") }
+        }
     }
     private let loudnessLabel = NSTextField(labelWithString: "")
+    private var volumeItem: NSMenuItem?
+    private var volumePercent = 0
     private var shownSoundMode = 0
-    private var wasBoth = false
     /// 0 = Mac only, 1 = tablet only, 2 = both.
     private var soundMode: Int { TabletOutput.isSelected() ? (tabletOnly ? 1 : 2) : 0 }
     private let syncLabel = NSTextField(labelWithString: "")
@@ -135,12 +145,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(menu, "Sound: Mac only", #selector(soundMac), on: shownSoundMode == 0)
         add(menu, "Sound: tablet only", #selector(soundTablet), on: shownSoundMode == 1)
         add(menu, "Sound: Mac and tablet", #selector(soundBoth), on: shownSoundMode == 2)
+        volumeItem = nil
         if shownSoundMode != 0 {
-            updateLoudnessLabel()
-            addSlider(menu, loudnessLabel, value: tabletLoudness, from: 10, to: 100,
-                      action: #selector(loudnessChanged(_:)))
+            let line = NSMenuItem(title: volumeTitle(), action: nil, keyEquivalent: "")
+            line.isEnabled = false
+            menu.addItem(line)
+            volumeItem = line
         }
         if shownSoundMode == 2 {
+            updateLoudnessLabel()
+            addSlider(menu, loudnessLabel, value: speakerLevel, from: 10, to: 100,
+                      action: #selector(loudnessChanged(_:)))
             add(menu, "Stereo, one side on each", #selector(toggleStereo), on: stereo)
             updateSyncLabel()
             addSlider(menu, syncLabel, value: speakerDelay, from: 0, to: 200,
@@ -162,23 +177,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let speakers = TabletOutput.speakers()
         let device = TabletOutput.tablet()
         let both = selected && !tabletOnly && session != nil
-        // Starting to play on both: the slider takes the speakers' position, so nothing jumps.
-        if both && !wasBoth, let speakers, let device {
-            TabletOutput.setLevel(TabletOutput.level(of: speakers), of: device)
-        }
-        wasBoth = both
         var level: Float = 0
         if selected, let device, !TabletOutput.isMuted(device) { level = TabletOutput.level(of: device) }
-        // One slider for both: the speakers go to the same position as the tablet.
-        if both, let speakers, level > 0, abs(TabletOutput.level(of: speakers) - level) > 0.005 {
-            TabletOutput.setLevel(level, of: speakers)
+        volumePercent = Int((level * 100).rounded())
+        volumeItem?.title = volumeTitle()
+        // While both play, the speakers stay put and only the samples get louder or quieter.
+        if both, let speakers {
+            if savedSpeakerLevel == nil { savedSpeakerLevel = TabletOutput.level(of: speakers) }
+            let wanted = Float(speakerLevel / 100)
+            if abs(TabletOutput.level(of: speakers) - wanted) > 0.005 {
+                TabletOutput.setLevel(wanted, of: speakers)
+            }
+        } else {
+            restoreSpeakers()
         }
         // In stereo, the side follows where the tablet's screen is arranged.
         let tabletChannel: Int? = both && stereo ? (tabletIsOnTheRight() ? 1 : 0) : nil
-        session?.setAudio(gain: TabletOutput.gain(level: level, atHalf: Float(tabletLoudness / 100)), channel: tabletChannel)
-        SpeakerMirror.shared.update(on: both, gain: level > 0 ? 1 : 0, delayMs: speakerDelay,
+        let gain = TabletOutput.gain(level: level)
+        session?.setAudio(gain: gain, channel: tabletChannel)
+        SpeakerMirror.shared.update(on: both, gain: gain, delayMs: speakerDelay,
                                     device: speakers, channel: tabletChannel.map { 1 - $0 })
         if soundMode != shownSoundMode { rebuildMenu() }
+    }
+
+    private func restoreSpeakers() {
+        guard let saved = savedSpeakerLevel, let speakers = TabletOutput.speakers() else { return }
+        TabletOutput.setLevel(saved, of: speakers)
+        savedSpeakerLevel = nil
+    }
+
+    private func volumeTitle() -> String {
+        "Volume \(volumePercent) % on \(shownSoundMode == 2 ? "Mac and tablet" : "tablet")"
     }
 
     private func tabletIsOnTheRight() -> Bool {
@@ -213,11 +242,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggleStereo() { stereo.toggle(); rebuildMenu() }
 
     private func updateLoudnessLabel() {
-        loudnessLabel.stringValue = "Tablet loudness \(Int(tabletLoudness)) %"
+        loudnessLabel.stringValue = "Mac speaker level \(Int(speakerLevel)) %"
     }
 
     @objc private func loudnessChanged(_ slider: NSSlider) {
-        tabletLoudness = slider.doubleValue.rounded()
+        speakerLevel = slider.doubleValue.rounded()
         updateLoudnessLabel()
     }
 
@@ -496,7 +525,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    func applicationWillTerminate(_ notification: Notification) { session?.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        restoreSpeakers()
+        session?.stop()
+    }
 
     private func buildWindow() {
         mainView = MainView(frame: NSRect(x: 0, y: 0, width: 420, height: 580))

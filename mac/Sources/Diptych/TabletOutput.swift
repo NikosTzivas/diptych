@@ -58,12 +58,9 @@ enum TabletOutput {
         _ = write(device, kAudioDevicePropertyVolumeScalar, output, &value, element: 2)
     }
 
-    /// The factor on the tablet's samples for a volume slider position. `atHalf` is the factor
-    /// wanted when the slider is in the middle; full volume is always full.
-    static func gain(level: Float, atHalf: Float) -> Float {
-        guard level > 0 else { return 0 }
-        return min(1, powf(level, log2f(1 / atHalf)))
-    }
+    /// The factor on the samples for a volume slider position. The tablet and the Mac get the
+    /// same one, so how loud they are compared to each other never changes.
+    static func gain(level: Float) -> Float { level * level }
 
     private static func devices() -> [AudioObjectID] {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,

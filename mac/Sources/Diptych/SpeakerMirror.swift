@@ -34,7 +34,7 @@ final class SpeakerMirror {
             guard on, let device else { self.stop(); return }
             // Also restarts after headphones are plugged in or out, which stops the engine.
             if self.engine?.isRunning != true || device != self.deviceID { self.start(device) }
-            self.player?.volume = gain
+            self.engine?.mainMixerNode.outputVolume = gain
             self.delay?.delayTime = delayMs / 1000
         }
     }
