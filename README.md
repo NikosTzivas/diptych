@@ -181,8 +181,8 @@ been verified yet. Tilt is not sent.
 Mission Control and Spotlight buttons.
 
 **Lock and sleep.** When the Mac locks or its displays sleep, streaming pauses.
-Over USB the tablet screen switches off and comes back on unlock; over Wi-Fi it
-turns black.
+The tablet turns black at minimum brightness and comes back on unlock. It is
+never locked or switched off while the app is open.
 
 For Wi-Fi, choose it on the tablet, type the PIN it shows into the Mac app and
 connect.

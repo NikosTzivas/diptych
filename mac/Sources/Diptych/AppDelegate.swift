@@ -399,7 +399,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the tablet should show the screen saver like any other monitor.
     @objc private func screenSaverChanged(_ note: Notification) {
         screenSaverRunning = note.name.rawValue.hasSuffix("didstart")
-        if screenSaverRunning { applyScreenState() } else { checkLink() }
+        // macOS may not send the unlock notification; the timer reads the real state anyway.
+        if !screenSaverRunning { screenLocked = false }
+        applyScreenState()
     }
 
     /// Sleep, a closed lid or a loose cable remove the adb tunnel, and macOS does not always
@@ -446,10 +448,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let session else { return }
         touch.release()
         if off { session.pause() } else { session.resume() }
-        // Over USB the tablet's screen can really be switched off and on.
-        if useUSB {
-            adbQueue.async { self.setTabletScreen(on: !off) }
-        }
     }
 
     private func disconnect() {
@@ -467,13 +465,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let paths = ["/opt/homebrew/share/android-commandlinetools/platform-tools/adb",
                      "/opt/homebrew/bin/adb"]
         return paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
-    }
-
-    private func setTabletScreen(on: Bool) {
-        guard let adb = adbPath else { return }
-        // 224 = KEYCODE_WAKEUP, 223 = KEYCODE_SLEEP
-        _ = run(adb, ["shell", "input", "keyevent", on ? "224" : "223"])
-        if on { openTabletApp(adb) }
     }
 
     private func openTabletApp(_ adb: String) {
