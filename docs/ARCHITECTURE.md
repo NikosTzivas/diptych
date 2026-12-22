@@ -52,6 +52,17 @@ chosen by ear, so the balance between the two does not change with the volume.
 The previous speaker level is restored afterwards. The optional speaker delay
 starts at 0 ms. The tablet still reports `L <ms>`; the Mac ignores it.
 
+## Screen saver, lock and sleep
+
+The Mac pauses the stream and sends `C0` when it is locked or its displays sleep.
+The tablet covers the picture with black and lowers the backlight. It is not sent
+to sleep, because that would lock it.
+
+A running screen saver is the exception. The app was seen to pause as soon as the
+screen saver started, while capture and sending were still working. Between
+`com.apple.screensaver.didstart` and `didstop` it now pauses only if the displays
+are really asleep.
+
 ## Threads
 
 | Side | Thread or queue | Work |

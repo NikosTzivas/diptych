@@ -18,6 +18,7 @@
 - Extended display over USB or Wi-Fi, following rotation and split screen
 - Touch, stylus with pressure and a shortcut bar on the tablet
 - Sound on the Mac, on the tablet or on both, optionally in stereo
+- The Mac's screen saver plays on the tablet, and the tablet is never locked by the app
 - Wi-Fi discovery with a PIN, connect automatically, open at login
 
 ## Status
@@ -26,8 +27,9 @@
 |---|---|
 | USB video | works |
 | Sound on Mac and tablet together | works, levels and timing are set by ear |
+| Screen saver on the tablet | works over USB |
 | Touch, pen, shortcut bar | written, not yet confirmed |
-| Wi-Fi with PIN, rotation, split screen, lock and sleep | written, not yet confirmed |
+| Wi-Fi with PIN, rotation, split screen, blanking on lock and sleep | written, not yet confirmed |
 
 ## Why
 
@@ -180,7 +182,8 @@ been verified yet. Tilt is not sent.
 *Show shortcut bar* on the tablet adds Esc, Tab, copy, paste, undo, app switcher,
 Mission Control and Spotlight buttons.
 
-**Lock and sleep.** When the Mac locks or its displays sleep, streaming pauses.
+**Screen saver, lock and sleep.** The screen saver is streamed like any other
+picture. When the Mac locks or its displays sleep, streaming pauses.
 The tablet turns black at minimum brightness and comes back on unlock. It is
 never locked or switched off while the app is open.
 
