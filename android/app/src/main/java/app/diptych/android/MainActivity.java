@@ -576,6 +576,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         private static final int START = 1920;       // frames: 40 ms before playback begins
         private static final int HEADROOM = 2880;    // frames: 60 ms of slack, so the delay stays nearly constant
         private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(4);
+        static volatile int queuedMs = -1;           // sound waiting to be heard, for the Mac
 
         /** Drops the oldest packet when behind, to keep the delay short. */
         void add(byte[] packet) {
@@ -613,9 +614,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     int bytes = track.write(p, 1, (p.length - 1) & ~3);     // byte 0 is the marker
                     if (bytes < 0) break;
                     written += bytes / 4;
+                    queuedMs = (int) ((written - (track.getPlaybackHeadPosition() & 0xFFFFFFFFL)) / 48);
                 }
             } catch (Exception ignored) {
             } finally {
+                queuedMs = -1;
                 if (track != null) track.release();
             }
         }
@@ -672,6 +675,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                         int max = stLatMax.getAndSet(0);
                         // One line per second back to the computer, shown in its Statistics tab.
                         send("S " + rx + " " + dec + " " + drop + " " + avg + " " + max);
+                        if (Player.queuedMs >= 0) send("L " + Player.queuedMs);
                         if (overlay) setStatus("rx " + rx + " | decoded " + dec + " | dropped " + drop
                                 + " | decode latency avg " + avg + " ms, max " + max + " ms");
                     }

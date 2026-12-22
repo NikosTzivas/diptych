@@ -27,6 +27,7 @@ loopback only. Over Wi-Fi it accepts them from the local network.
 | Tablet to Mac | `O <width> <height>` on connect and on rotation |
 | Tablet to Mac | `T <D, M, U or R> <x> <y>` or `T S <x> <y> <dx> <dy>`; x and y are 0 to 10000 |
 | Tablet to Mac | `P <D, M or U> <x> <y> <pressure 0 to 1000>` (stylus), `B <name>` (shortcut) |
+| Tablet to Mac | `L <ms>` of sound waiting in the tablet, once a second |
 | Mac to tablet | a payload starting with `a`: 48 kHz stereo 16-bit PCM |
 | Wi-Fi only | tablet `A <nonce>`, Mac `H` + nonce + HMAC-SHA256, tablet `K <HMAC>`, before anything else |
 

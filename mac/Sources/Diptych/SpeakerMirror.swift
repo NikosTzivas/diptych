@@ -12,9 +12,33 @@ final class SpeakerMirror {
     private var delay: AVAudioUnitDelay?
     private var deviceID = AudioObjectID(0)
     private var pending = 0
+    private var channel: Int?           // nil = full stereo, 0 = left only, 1 = right only
+    private var queuedMs: Int?
 
-    func update(on: Bool, gain: Float, delayMs: Double, device: AudioObjectID?) {
+    /// Copies one channel onto both, so two devices can act as a left and a right speaker.
+    static func only(_ channel: Int, of pcm: Data) -> Data {
+        var out = pcm
+        out.withUnsafeMutableBytes { raw in
+            let s = raw.bindMemory(to: Int16.self)
+            for i in 0..<(s.count / 2) {
+                let value = s[i * 2 + channel]
+                s[i * 2] = value
+                s[i * 2 + 1] = value
+            }
+        }
+        return out
+    }
+
+    /// The tablet says once a second how much sound it has waiting.
+    func report(tabletBuffer ms: Int) {
+        q.async { self.queuedMs = ms }
+    }
+
+    var tabletBufferMs: Int? { q.sync { queuedMs } }
+
+    func update(on: Bool, gain: Float, delayMs: Double, device: AudioObjectID?, channel: Int?) {
         q.async {
+            self.channel = channel
             guard on, let device else { self.stop(); return }
             // Also restarts after headphones are plugged in or out, which stops the engine.
             if self.engine?.isRunning != true || device != self.deviceID { self.start(device) }
@@ -24,8 +48,9 @@ final class SpeakerMirror {
     }
 
     /// 16-bit interleaved stereo, the same samples the tablet gets.
-    func play(_ pcm: Data) {
+    func play(_ samples: Data) {
         q.async {
+            let pcm = self.channel.map { Self.only($0, of: samples) } ?? samples
             let frames = pcm.count / 4
             guard self.engine?.isRunning == true, let player = self.player, frames > 0,
                   self.pending < 10,      // never fall further behind

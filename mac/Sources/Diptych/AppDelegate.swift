@@ -56,6 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         set { defaults.set(newValue, forKey: "syncDelay") }
     }
     private let syncLabel = NSTextField(labelWithString: "")
+    private var calibrator: SyncCalibrator?
+    /// 0 = both play stereo, 1 = tablet is the left speaker, 2 = tablet is the right one.
+    private var speakerLayout: Int {
+        get { defaults.integer(forKey: "speakerLayout") }
+        set { defaults.set(newValue, forKey: "speakerLayout") }
+    }
     private var highRefresh: Bool {
         get { defaults.bool(forKey: "hz120") }
         set { defaults.set(newValue, forKey: "hz120") }
@@ -73,15 +79,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.connect()
         }
         if !useUSB { discovery.start() }
-        Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            // Sound goes to the tablet only while Diptych Tablet is the output.
-            let tablet = TabletOutput.gain()
-            self.session?.setAudioGain(tablet ?? 0)
-            SpeakerMirror.shared.update(on: self.session != nil && self.soundOnBoth && tablet != nil,
-                                        gain: tablet ?? 0, delayMs: self.syncDelay,
-                                        device: TabletOutput.speakers())
+        let soundTimer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
+            self?.updateSound()
         }
+        // .common keeps it running while the menu is open, so the slider is heard live.
+        RunLoop.main.add(soundTimer, forMode: .common)
         linkTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             self?.checkLink()
         }
@@ -120,7 +122,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(menu, "Open at login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         add(menu, "Touch, pen and shortcuts from tablet", #selector(toggleTouch), on: touchEnabled)
         add(menu, "Also play on the Mac speakers (synced)", #selector(toggleBoth), on: soundOnBoth)
-        if soundOnBoth { addSyncSlider(menu) }
+        if soundOnBoth {
+            add(menu, "Measure sync with the microphone", #selector(calibrate))
+            addSyncSlider(menu)
+            add(menu, "Both play stereo", #selector(layoutBoth), on: speakerLayout == 0)
+            add(menu, "Tablet left, Mac right", #selector(layoutTabletLeft), on: speakerLayout == 1)
+            add(menu, "Mac left, tablet right", #selector(layoutTabletRight), on: speakerLayout == 2)
+        }
         add(menu, "120 Hz over USB (experimental)", #selector(toggleRefresh), on: highRefresh)
         add(menu, "Display Settings...", #selector(openDisplays))
         add(menu, "Show Window", #selector(showWindow))
@@ -131,12 +139,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                          touch: touchEnabled, highRefresh: highRefresh)
     }
 
+    /// Decides what each device plays, a few times a second.
+    private func updateSound() {
+        // Sound goes to the tablet only while Diptych Tablet is the output.
+        let tablet = TabletOutput.gain()
+        let measuring = calibrator != nil
+        let both = session != nil && tablet != nil && (soundOnBoth || measuring)
+        // While measuring, both get the full signal and the speakers get a known delay.
+        let split = both && !measuring && speakerLayout != 0
+        let tabletChannel: Int? = split ? speakerLayout - 1 : nil
+        session?.setAudio(gain: tablet ?? 0, channel: tabletChannel)
+        SpeakerMirror.shared.update(on: both, gain: tablet ?? 0,
+                                    delayMs: measuring ? SyncCalibrator.probeDelayMs : syncDelay,
+                                    device: TabletOutput.speakers(),
+                                    channel: tabletChannel.map { 1 - $0 })
+        updateSyncLabel()
+    }
+
+    private func updateSyncLabel() {
+        let buffer = SpeakerMirror.shared.tabletBufferMs.map { " · tablet buffer \($0) ms" } ?? ""
+        syncLabel.stringValue = "Delay \(Int(syncDelay)) ms" + buffer
+    }
+
+    @objc private func calibrate() {
+        guard calibrator == nil else { return }
+        guard session != nil, TabletOutput.gain() != nil else {
+            setStatus("Connect and choose Diptych Tablet in the Sound menu first")
+            return
+        }
+        let c = SyncCalibrator()
+        calibrator = c
+        setStatus("Measuring: pause music and stay quiet")
+        updateSound()
+        c.run { [weak self] ms, message in
+            guard let self else { return }
+            if let ms { self.syncDelay = ms }
+            self.calibrator = nil
+            self.setStatus(message)
+        }
+    }
+
+    @objc private func layoutBoth() { speakerLayout = 0; rebuildMenu() }
+    @objc private func layoutTabletLeft() { speakerLayout = 1; rebuildMenu() }
+    @objc private func layoutTabletRight() { speakerLayout = 2; rebuildMenu() }
+
     private func addSyncSlider(_ menu: NSMenu) {
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 46))
         syncLabel.removeFromSuperview()
         syncLabel.frame = NSRect(x: 20, y: 24, width: 220, height: 18)
-        syncLabel.stringValue = "Speaker delay: \(Int(syncDelay)) ms"
-        let slider = NSSlider(value: syncDelay, minValue: 0, maxValue: 400,
+        updateSyncLabel()
+        let slider = NSSlider(value: syncDelay, minValue: 0, maxValue: 500,
                               target: self, action: #selector(syncChanged(_:)))
         slider.frame = NSRect(x: 20, y: 2, width: 220, height: 20)
         box.addSubview(syncLabel)
@@ -148,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func syncChanged(_ slider: NSSlider) {
         syncDelay = slider.doubleValue.rounded()
-        syncLabel.stringValue = "Speaker delay: \(Int(syncDelay)) ms"
+        updateSyncLabel()
     }
 
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector,

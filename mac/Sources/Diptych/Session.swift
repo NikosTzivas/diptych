@@ -64,7 +64,7 @@ final class Session {
     }
 
     /// Sound goes to the tablet only while this is above zero.
-    func setAudioGain(_ gain: Float) { sender?.setAudioGain(gain) }
+    func setAudio(gain: Float, channel: Int?) { sender?.setAudio(gain: gain, channel: channel) }
 
     private func applyMode() -> Bool {
         let settings = CGVirtualDisplaySettings()

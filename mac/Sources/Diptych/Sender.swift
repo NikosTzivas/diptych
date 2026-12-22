@@ -34,6 +34,7 @@ final class Sender {
     private var asleep = false
     private var audioGain: Float = 0    // 0 = the Mac plays its sound elsewhere
     private var audioInflight = 0
+    private var audioChannel: Int?
     private var incoming = ""
     private var sentFrames = 0
     private var sentBytes = 0
@@ -164,6 +165,10 @@ final class Sender {
                 handshake(parts)
                 continue
             }
+            if parts.count == 2, parts[0] == "L", let ms = Int(parts[1]) {
+                SpeakerMirror.shared.report(tabletBuffer: ms)
+                continue
+            }
             if let input = RemoteInput(parts: parts) {
                 onInput?(input)
                 continue
@@ -197,8 +202,11 @@ final class Sender {
         q.asyncAfter(deadline: .now() + 2) { self.connect() }
     }
 
-    func setAudioGain(_ gain: Float) {
-        q.async { self.audioGain = gain }
+    func setAudio(gain: Float, channel: Int?) {
+        q.async {
+            self.audioGain = gain
+            self.audioChannel = channel
+        }
     }
 
     /// Sound packets start with "a"; video always starts with a zero byte.
@@ -210,7 +218,7 @@ final class Sender {
             var len = UInt32(pcm.count + 1).bigEndian
             var packet = Data(bytes: &len, count: 4)
             packet.append(0x61)
-            var samples = pcm
+            var samples = self.audioChannel.map { SpeakerMirror.only($0, of: pcm) } ?? pcm
             if gain < 1 {
                 samples.withUnsafeMutableBytes { raw in
                     let s = raw.bindMemory(to: Int16.self)
