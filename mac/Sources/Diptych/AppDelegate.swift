@@ -51,11 +51,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         get { defaults.integer(forKey: "speakerLayout") != 0 }
         set { defaults.set(newValue ? 1 : 0, forKey: "speakerLayout") }
     }
-    /// Hand correction on top of the automatic speaker delay, in milliseconds.
-    private var syncTrim: Double {
-        get { defaults.double(forKey: "syncTrim") }
-        set { defaults.set(newValue, forKey: "syncTrim") }
+    /// While Diptych Tablet is the output: tablet only, or the Mac's speakers as well.
+    private var tabletOnly: Bool {
+        get { defaults.bool(forKey: "tabletOnly") }
+        set { defaults.set(newValue, forKey: "tabletOnly") }
     }
+    /// Extra hold on the Mac's speakers, in milliseconds, set by ear.
+    private var speakerDelay: Double {
+        get { defaults.double(forKey: "speakerDelay") }
+        set { defaults.set(newValue, forKey: "speakerDelay") }
+    }
+    private var shownSoundMode = 0
+    private var wasBoth = false
+    /// 0 = Mac only, 1 = tablet only, 2 = both.
+    private var soundMode: Int { TabletOutput.isSelected() ? (tabletOnly ? 1 : 2) : 0 }
     private let syncLabel = NSTextField(labelWithString: "")
     private var highRefresh: Bool {
         get { defaults.bool(forKey: "hz120") }
@@ -116,9 +125,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(menu, "Connect automatically", #selector(toggleAuto), on: autoConnect)
         add(menu, "Open at login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         add(menu, "Touch, pen and shortcuts from tablet", #selector(toggleTouch), on: touchEnabled)
-        add(menu, "Sound: synced on both", #selector(chooseSynced), on: !stereo)
-        add(menu, "Sound: stereo across both", #selector(chooseStereo), on: stereo)
-        addSyncSlider(menu)
+        shownSoundMode = soundMode
+        add(menu, "Sound: Mac only", #selector(soundMac), on: shownSoundMode == 0)
+        add(menu, "Sound: tablet only", #selector(soundTablet), on: shownSoundMode == 1)
+        add(menu, "Sound: Mac and tablet", #selector(soundBoth), on: shownSoundMode == 2)
+        if shownSoundMode == 2 {
+            add(menu, "Stereo, one side on each", #selector(toggleStereo), on: stereo)
+            addSyncSlider(menu)
+        }
         add(menu, "120 Hz over USB (experimental)", #selector(toggleRefresh), on: highRefresh)
         add(menu, "Display Settings...", #selector(openDisplays))
         add(menu, "Show Window", #selector(showWindow))
@@ -131,16 +145,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Decides what each device plays, a few times a second.
     private func updateSound() {
-        // Both play only while Diptych Tablet is the Mac's sound output.
-        let tablet = TabletOutput.gain()
-        let both = session != nil && tablet != nil
+        let selected = TabletOutput.isSelected()
+        let speakers = TabletOutput.speakers()
+        let device = TabletOutput.tablet()
+        let both = selected && !tabletOnly && session != nil
+        // Starting to play on both: the slider takes the speakers' position, so nothing jumps.
+        if both && !wasBoth, let speakers, let device {
+            TabletOutput.setLevel(TabletOutput.level(of: speakers), of: device)
+        }
+        wasBoth = both
+        var level: Float = 0
+        if selected, let device, !TabletOutput.isMuted(device) { level = TabletOutput.level(of: device) }
+        // One slider for both: the speakers go to the same position as the tablet.
+        if both, let speakers, level > 0, abs(TabletOutput.level(of: speakers) - level) > 0.005 {
+            TabletOutput.setLevel(level, of: speakers)
+        }
         // In stereo, the side follows where the tablet's screen is arranged.
         let tabletChannel: Int? = both && stereo ? (tabletIsOnTheRight() ? 1 : 0) : nil
-        session?.setAudio(gain: tablet ?? 0, channel: tabletChannel)
-        SpeakerMirror.shared.update(on: both, gain: tablet ?? 0, trimMs: syncTrim,
-                                    device: TabletOutput.speakers(),
-                                    channel: tabletChannel.map { 1 - $0 })
-        updateSyncLabel()
+        session?.setAudio(gain: TabletOutput.gain(level: level, curveOf: speakers), channel: tabletChannel)
+        SpeakerMirror.shared.update(on: both, gain: level > 0 ? 1 : 0, delayMs: speakerDelay,
+                                    device: speakers, channel: tabletChannel.map { 1 - $0 })
+        if soundMode != shownSoundMode { rebuildMenu() }
     }
 
     private func tabletIsOnTheRight() -> Bool {
@@ -153,19 +178,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateSyncLabel() {
-        let delay = SpeakerMirror.shared.appliedDelayMs.map { " (speakers +\($0) ms)" } ?? ""
-        syncLabel.stringValue = "Fine tune \(Int(syncTrim)) ms" + delay
+        syncLabel.stringValue = "Speaker delay \(Int(speakerDelay)) ms"
     }
 
-    @objc private func chooseSynced() { stereo = false; rebuildMenu() }
-    @objc private func chooseStereo() { stereo = true; rebuildMenu() }
+    @objc private func soundMac() {
+        if let speakers = TabletOutput.speakers() { TabletOutput.select(speakers) }
+        rebuildMenu()
+    }
+    @objc private func soundTablet() { useTabletOutput(only: true) }
+    @objc private func soundBoth() { useTabletOutput(only: false) }
+    private func useTabletOutput(only: Bool) {
+        guard let device = TabletOutput.tablet() else {
+            setStatus("Run install-audio-device.sh first")
+            return
+        }
+        tabletOnly = only
+        _ = TabletOutput.isSelected()     // remembers the speakers before switching away
+        TabletOutput.select(device)
+        rebuildMenu()
+    }
+    @objc private func toggleStereo() { stereo.toggle(); rebuildMenu() }
 
     private func addSyncSlider(_ menu: NSMenu) {
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 46))
         syncLabel.removeFromSuperview()
         syncLabel.frame = NSRect(x: 20, y: 24, width: 230, height: 18)
         updateSyncLabel()
-        let slider = NSSlider(value: syncTrim, minValue: -100, maxValue: 100,
+        let slider = NSSlider(value: speakerDelay, minValue: 0, maxValue: 200,
                               target: self, action: #selector(syncChanged(_:)))
         slider.frame = NSRect(x: 20, y: 2, width: 220, height: 20)
         box.addSubview(syncLabel)
@@ -176,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func syncChanged(_ slider: NSSlider) {
-        syncTrim = slider.doubleValue.rounded()
+        speakerDelay = slider.doubleValue.rounded()
         updateSyncLabel()
     }
 

@@ -182,17 +182,13 @@ cd mac
 ./install-audio-device.sh
 ```
 
-This adds *Diptych Tablet* to the Mac's sound outputs. Choose it in the Sound
-menu and the sound plays on the tablet; choose the speakers to switch back. The
-volume keys work.
-
-While *Diptych Tablet* is selected and the app is connected, the Mac's speakers
-play as well, held back just enough to match the tablet. The menu bar offers
-*synced on both*, or *stereo across both*, where each device plays the side it
-is arranged on. A slider corrects the automatic delay by hand. For video or
-calls on the Mac, choose the speakers as output: then there is no delay at all.
-While *Diptych Tablet* is selected and no tablet is connected you hear
-nothing. `./install-audio-device.sh remove` takes it out again.
+This adds *Diptych Tablet* to the Mac's sound outputs. The Diptych menu bar icon
+then offers three choices: *Mac only*, *tablet only*, or *Mac and tablet*. On
+both, the Mac's volume keys move the two together, and *Stereo* gives each
+device the side it is arranged on. If the two are heard apart, move *Speaker
+delay*. The tablet's own volume buttons set the balance between them. Choosing
+*Diptych Tablet* with no tablet connected gives silence.
+`./install-audio-device.sh remove` takes it out again.
 
 ## Troubleshooting
 

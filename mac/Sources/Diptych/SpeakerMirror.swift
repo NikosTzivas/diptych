@@ -13,8 +13,6 @@ final class SpeakerMirror {
     private var deviceID = AudioObjectID(0)
     private var pending = 0
     private var channel: Int?           // nil = full stereo, 0 = left only, 1 = right only
-    private var tabletMs: Double?       // how late the tablet is heard, smoothed
-    private var appliedMs = 120.0       // the speaker delay in use
 
     /// Copies one channel onto both, so two devices can act as a left and a right speaker.
     static func only(_ channel: Int, of pcm: Data) -> Data {
@@ -30,27 +28,14 @@ final class SpeakerMirror {
         return out
     }
 
-    /// The tablet says once a second how long its sound takes to be heard.
-    func report(tabletLatency ms: Int) {
-        q.async { self.tabletMs = self.tabletMs.map { $0 * 0.7 + Double(ms) * 0.3 } ?? Double(ms) }
-    }
-
-    var appliedDelayMs: Int? { q.sync { engine == nil ? nil : Int(appliedMs) } }
-
-    func update(on: Bool, gain: Float, trimMs: Double, device: AudioObjectID?, channel: Int?) {
+    func update(on: Bool, gain: Float, delayMs: Double, device: AudioObjectID?, channel: Int?) {
         q.async {
             self.channel = channel
-            guard on, let device else { self.stop(); self.tabletMs = nil; return }
+            guard on, let device else { self.stop(); return }
             // Also restarts after headphones are plugged in or out, which stops the engine.
             if self.engine?.isRunning != true || device != self.deviceID { self.start(device) }
             self.player?.volume = gain
-            // Automatic delay: what the tablet needs, minus what the Mac's speakers need anyway.
-            let own = (self.engine?.outputNode.presentationLatency ?? 0) * 1000
-            let base = self.tabletMs.map { $0 - own } ?? 120
-            let target = min(max(base + trimMs, 0), 500)
-            // Small wobbles are ignored, because every change of delay is audible.
-            if abs(target - self.appliedMs) > 15 { self.appliedMs = target }
-            self.delay?.delayTime = self.appliedMs / 1000
+            self.delay?.delayTime = delayMs / 1000
         }
     }
 
