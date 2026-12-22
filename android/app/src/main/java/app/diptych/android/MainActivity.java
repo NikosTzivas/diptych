@@ -571,9 +571,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
-    /** Plays 48 kHz stereo PCM on its own thread, so sound never blocks the picture. */
+    /** Plays 48 kHz stereo PCM on its own thread and never lets more than a little of it pile up. */
     private static final class Player extends Thread {
-        private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(10);
+        private static final int START = 1920;       // frames: 40 ms before playback begins
+        private static final int HEADROOM = 4800;    // frames: 100 ms of slack on top of that
+        private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(4);
 
         /** Drops the oldest packet when behind, to keep the delay short. */
         void add(byte[] packet) {
@@ -593,20 +595,24 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                         .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000)
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-                        .setBufferSizeInBytes(Math.max(min * 2, 28800))     // 150 ms
+                        .setBufferSizeInBytes(Math.max(min * 2, 28800))     // room, not delay
+                        .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                         .build();
-                // 60 ms of silence in front, so small network delays do not become crackles.
-                byte[] cushion = new byte[11520];
-                track.write(cushion, 0, cushion.length);
+                // Without this, playback waits until the whole buffer is full.
+                int start = track.getBufferSizeInFrames();
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    track.setStartThresholdInFrames(START);
+                    start = START;
+                }
                 track.play();
-                int underruns = 0;
+                long written = 0;
                 while (!isInterrupted()) {
                     byte[] p = queue.take();
-                    if (track.getUnderrunCount() > underruns) {
-                        underruns = track.getUnderrunCount();
-                        track.write(cushion, 0, cushion.length);
-                    }
-                    track.write(p, 1, (p.length - 1) & ~3);     // byte 0 is the marker
+                    long backlog = written - (track.getPlaybackHeadPosition() & 0xFFFFFFFFL);
+                    if (backlog > start + HEADROOM) continue;    // too late: skip, do not fall behind
+                    int bytes = track.write(p, 1, (p.length - 1) & ~3);     // byte 0 is the marker
+                    if (bytes < 0) break;
+                    written += bytes / 4;
                 }
             } catch (Exception ignored) {
             } finally {
