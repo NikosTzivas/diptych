@@ -141,7 +141,8 @@ it is allowed in System Settings, under Privacy & Security. USB mode still needs
 The Mac app has an experimental **120 Hz** switch for USB (40 Mbps) for tablets
 with a 120 Hz panel.
 
-**Rotation.** Turn the tablet upright and the display becomes 1200 x 1920.
+**Rotation and split screen.** The display takes the shape of the tablet window:
+1200 x 1920 upright, or a narrower screen next to another Android app.
 
 **Touch.** Off by default. Turn on *Touch control from tablet* in the Mac app and
 allow Diptych under Privacy & Security, Accessibility.

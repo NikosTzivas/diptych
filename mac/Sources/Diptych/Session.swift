@@ -14,6 +14,8 @@ final class Session {
     private var generation = 0          // invalidates capture starts that are still in flight
     private var width = 1920
     private var height = 1200
+    private var pendingResize: DispatchWorkItem?
+    private(set) var connected = false
     private var wired = true
     private var refresh = 60
     private var onStatus: (String) -> Void = { _ in }
@@ -48,10 +50,13 @@ final class Session {
             DispatchQueue.main.async { self?.counter?.requestKeyframe() }
         }
         sender.onSize = { [weak self] w, h in
-            DispatchQueue.main.async { self?.setOrientation(portrait: h > w) }
+            DispatchQueue.main.async { self?.tabletResized(w, h) }
         }
         sender.onTouch = { event in DispatchQueue.main.async { onTouch(event) } }
-        sender.onStatus = onStatus
+        sender.onStatus = { [weak self] text in
+            DispatchQueue.main.async { self?.connected = text == "Connected" }
+            onStatus(text)
+        }
         sender.onStats = onStats
         self.sender = sender
         beginCapture()
@@ -110,14 +115,25 @@ final class Session {
         stream = nil
     }
 
-    private func setOrientation(portrait: Bool) {
-        guard !cancelled, portrait != (height > width) else { return }
-        swap(&width, &height)
-        guard applyMode() else {
-            onStatus("Could not rotate the display")
-            return
+    /// The tablet reports the size of its window: full screen, upright or one half of a split screen.
+    /// The display takes the same shape at 3/4 of the pixels (2560 x 1600 becomes 1920 x 1200).
+    private func tabletResized(_ w: Int, _ h: Int) {
+        pendingResize?.cancel()     // dragging the split divider sends many sizes
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.cancelled else { return }
+            let newWidth = min(max(w * 3 / 4 / 8 * 8, 640), 2560)
+            let newHeight = min(max(h * 3 / 4 / 8 * 8, 600), 2560)
+            guard abs(newWidth - self.width) > 16 || abs(newHeight - self.height) > 16 else { return }
+            self.width = newWidth
+            self.height = newHeight
+            guard self.applyMode() else {
+                self.onStatus("Could not resize the display")
+                return
+            }
+            if !self.paused { self.beginCapture() }
         }
-        if !paused { beginCapture() }
+        pendingResize = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
     /// Mac locked or its displays asleep: stop capturing and blank the tablet.
@@ -139,6 +155,7 @@ final class Session {
 
     func stop() {
         cancelled = true
+        pendingResize?.cancel()
         stopCapture()
         sender?.stop()
         sender = nil

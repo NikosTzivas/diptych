@@ -441,9 +441,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             DataInputStream in = new DataInputStream(
                     new BufferedInputStream(sock.getInputStream(), 1 << 16));
 
-            boolean portrait = viewH > viewW;
+            // The Mac streams at 3/4 of this window's pixels.
             MediaFormat fmt = MediaFormat.createVideoFormat("video/avc",
-                    portrait ? 1200 : 1920, portrait ? 1920 : 1200);
+                    viewW > 0 ? viewW * 3 / 4 / 8 * 8 : 1920, viewH > 0 ? viewH * 3 / 4 / 8 * 8 : 1200);
             fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
             fmt.setInteger(MediaFormat.KEY_PRIORITY, 0);
             fmt.setInteger(MediaFormat.KEY_OPERATING_RATE, 120);

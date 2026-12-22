@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var attempt = 0             // cancels a connect that was replaced while adb was running
     private var screensAsleep = false
     private var screenLocked = false
+    private var linkTimer: Timer?
+    private var openedSinceDrop = false
 
     init(initialHost: String?) { self.initialHost = initialHost }
 
@@ -46,6 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildMainMenu()
         buildWindow()
         watchScreenState()
+        linkTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            self?.checkLink()
+        }
         if !CGPreflightScreenCaptureAccess() { askForScreenRecording() }
         if let host = initialHost {
             useUSB = host == "127.0.0.1"
@@ -149,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }, onStats: { [weak self, weak s] stats in
             DispatchQueue.main.async {
                 guard let self, let s, self.session === s else { return }
+                self.openedSinceDrop = false     // statistics prove the tablet app is really there
                 self.mainView.statsView.add(stats)
             }
         }, onTouch: { [weak self, weak s] event in
@@ -182,6 +188,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var tabletOff = false
+
+    /// Sleep, a closed lid or a loose cable remove the adb tunnel, and macOS does not always
+    /// send the unlock or wake notification. So look at the real state every few seconds.
+    private func checkLink() {
+        let info = CGSessionCopyCurrentDictionary() as? [String: Any]
+        screenLocked = info?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        screensAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        applyScreenState()
+        guard let session, useUSB, !tabletOff else { return }
+        if session.connected { return }
+        let openApp = !openedSinceDrop      // once per drop, so it does not keep stealing focus
+        adbQueue.async {
+            guard let adb = self.adbPath,
+                  self.run(adb, ["forward", "tcp:9000", "tcp:9000"]) else { return }
+            guard openApp else { return }
+            self.openTabletApp(adb)
+            DispatchQueue.main.async { self.openedSinceDrop = true }
+        }
+    }
 
     private func applyScreenState() {
         let off = screensAsleep || screenLocked
