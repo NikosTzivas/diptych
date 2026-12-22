@@ -96,7 +96,10 @@ final class Session {
                 counter.encoder.onPacket = { [weak sender = self.sender] data, isKey in
                     sender?.send(data, isKey: isKey)
                 }
-                counter.onAudio = { [weak sender = self.sender] pcm in sender?.sendAudio(pcm) }
+                counter.onAudio = { [weak sender = self.sender] pcm in
+                    sender?.sendAudio(pcm)
+                    SpeakerMirror.shared.play(pcm)
+                }
                 counter.onStopped = { [weak self] in
                     DispatchQueue.main.async {
                         guard let self, g == self.generation, !self.paused else { return }

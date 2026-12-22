@@ -50,6 +50,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         get { defaults.bool(forKey: "audio") }
         set { defaults.set(newValue, forKey: "audio") }
     }
+    /// How much later the Mac's speakers play, in milliseconds. Tuned by ear.
+    private var syncDelay: Double {
+        get { defaults.object(forKey: "syncDelay") as? Double ?? 120 }
+        set { defaults.set(newValue, forKey: "syncDelay") }
+    }
+    private let syncLabel = NSTextField(labelWithString: "")
     private var highRefresh: Bool {
         get { defaults.bool(forKey: "hz120") }
         set { defaults.set(newValue, forKey: "hz120") }
@@ -68,9 +74,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !useUSB { discovery.start() }
         Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
-            guard let self, let session = self.session else { return }
-            // Diptych Tablet selected: tablet only. Speakers selected: both, if asked for.
-            session.setAudioGain(TabletOutput.gain() ?? (self.soundOnBoth ? 1 : 0))
+            guard let self else { return }
+            // Sound goes to the tablet only while Diptych Tablet is the output.
+            let tablet = TabletOutput.gain()
+            self.session?.setAudioGain(tablet ?? 0)
+            SpeakerMirror.shared.update(on: self.session != nil && self.soundOnBoth && tablet != nil,
+                                        gain: tablet ?? 0, delayMs: self.syncDelay,
+                                        device: TabletOutput.speakers())
         }
         linkTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             self?.checkLink()
@@ -109,7 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(menu, "Connect automatically", #selector(toggleAuto), on: autoConnect)
         add(menu, "Open at login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         add(menu, "Touch, pen and shortcuts from tablet", #selector(toggleTouch), on: touchEnabled)
-        add(menu, "Play sound on Mac and tablet together", #selector(toggleBoth), on: soundOnBoth)
+        add(menu, "Also play on the Mac speakers (synced)", #selector(toggleBoth), on: soundOnBoth)
+        if soundOnBoth { addSyncSlider(menu) }
         add(menu, "120 Hz over USB (experimental)", #selector(toggleRefresh), on: highRefresh)
         add(menu, "Display Settings...", #selector(openDisplays))
         add(menu, "Show Window", #selector(showWindow))
@@ -118,6 +129,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainView?.update(status: status, active: session != nil, usb: useUSB,
                          ip: tabletIP, pin: pin, autoConnect: autoConnect,
                          touch: touchEnabled, highRefresh: highRefresh)
+    }
+
+    private func addSyncSlider(_ menu: NSMenu) {
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 46))
+        syncLabel.removeFromSuperview()
+        syncLabel.frame = NSRect(x: 20, y: 24, width: 220, height: 18)
+        syncLabel.stringValue = "Speaker delay: \(Int(syncDelay)) ms"
+        let slider = NSSlider(value: syncDelay, minValue: 0, maxValue: 400,
+                              target: self, action: #selector(syncChanged(_:)))
+        slider.frame = NSRect(x: 20, y: 2, width: 220, height: 20)
+        box.addSubview(syncLabel)
+        box.addSubview(slider)
+        let i = NSMenuItem()
+        i.view = box
+        menu.addItem(i)
+    }
+
+    @objc private func syncChanged(_ slider: NSSlider) {
+        syncDelay = slider.doubleValue.rounded()
+        syncLabel.stringValue = "Speaker delay: \(Int(syncDelay)) ms"
     }
 
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector,

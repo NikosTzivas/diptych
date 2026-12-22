@@ -574,7 +574,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     /** Plays 48 kHz stereo PCM on its own thread and never lets more than a little of it pile up. */
     private static final class Player extends Thread {
         private static final int START = 1920;       // frames: 40 ms before playback begins
-        private static final int HEADROOM = 4800;    // frames: 100 ms of slack on top of that
+        private static final int HEADROOM = 2880;    // frames: 60 ms of slack, so the delay stays nearly constant
         private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(4);
 
         /** Drops the oldest packet when behind, to keep the delay short. */
