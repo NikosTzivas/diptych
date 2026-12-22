@@ -19,19 +19,17 @@ final class Session {
     private(set) var connected = false
     private var wired = true
     private var refresh = 60
-    private var audio = false
     private var onStatus: (String) -> Void = { _ in }
 
     var displayID: CGDirectDisplayID? { display?.displayID }
 
-    func start(endpoint: NWEndpoint, pin: String?, wired: Bool, highRefresh: Bool, audio: Bool,
+    func start(endpoint: NWEndpoint, pin: String?, wired: Bool, highRefresh: Bool,
                onStatus: @escaping (String) -> Void,
                onStats: @escaping (LinkStats) -> Void,
                onInput: @escaping (RemoteInput) -> Void) {
         self.wired = wired
         self.refresh = wired && highRefresh ? 120 : 60
         self.onStatus = onStatus
-        self.audio = audio
 
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.setDispatchQueue(DispatchQueue.main)
@@ -65,6 +63,9 @@ final class Session {
         beginCapture()
     }
 
+    /// Sound goes to the tablet only while this is above zero.
+    func setAudioGain(_ gain: Float) { sender?.setAudioGain(gain) }
+
     private func applyMode() -> Bool {
         let settings = CGVirtualDisplaySettings()
         settings.hiDPI = 0
@@ -86,7 +87,7 @@ final class Session {
                     displayID: id, width: self.width, height: self.height,
                     fps: Int32(self.wired ? self.refresh : 30),
                     bitrate: self.wired ? (self.refresh > 60 ? 40_000_000 : 25_000_000) : 5_000_000,
-                    audio: self.audio)
+                    audio: true)
                 guard g == self.generation, !self.cancelled, !self.paused else {
                     counter.stop()
                     try? await stream.stopCapture()

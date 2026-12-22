@@ -32,6 +32,7 @@ final class Sender {
     var onSize: ((Int, Int) -> Void)?
     var onInput: ((RemoteInput) -> Void)?
     private var asleep = false
+    private var audioGain: Float = 0    // 0 = the Mac plays its sound elsewhere
     private var incoming = ""
     private var sentFrames = 0
     private var sentBytes = 0
@@ -194,14 +195,26 @@ final class Sender {
         q.asyncAfter(deadline: .now() + 2) { self.connect() }
     }
 
+    func setAudioGain(_ gain: Float) {
+        q.async { self.audioGain = gain }
+    }
+
     /// Sound packets start with "a"; video always starts with a zero byte.
     func sendAudio(_ pcm: Data) {
         q.async {
-            guard self.ready, !self.asleep, !pcm.isEmpty, self.inflight <= 6, let c = self.conn else { return }
+            let gain = self.audioGain
+            guard gain > 0, self.ready, !self.asleep, !pcm.isEmpty, self.inflight <= 6, let c = self.conn else { return }
             var len = UInt32(pcm.count + 1).bigEndian
             var packet = Data(bytes: &len, count: 4)
             packet.append(0x61)
-            packet.append(pcm)
+            var samples = pcm
+            if gain < 1 {
+                samples.withUnsafeMutableBytes { raw in
+                    let s = raw.bindMemory(to: Int16.self)
+                    for i in s.indices { s[i] = Int16(Float(s[i]) * gain) }
+                }
+            }
+            packet.append(samples)
             c.send(content: packet, completion: .contentProcessed { _ in })
         }
     }

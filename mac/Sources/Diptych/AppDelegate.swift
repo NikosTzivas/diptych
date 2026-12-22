@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenLocked = false
     private var linkTimer: Timer?
     private var openedSinceDrop = false
+    private var showingHint = false
     private let discovery = Discovery()
     private var waitingForDiscovery = false
     private var devicePresent = true    // so only a new plug-in connects by itself
@@ -45,10 +46,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         get { defaults.bool(forKey: "touch") }
         set { defaults.set(newValue, forKey: "touch") }
     }
-    private var playAudio: Bool {
-        get { defaults.bool(forKey: "audio") }
-        set { defaults.set(newValue, forKey: "audio") }
-    }
     private var highRefresh: Bool {
         get { defaults.bool(forKey: "hz120") }
         set { defaults.set(newValue, forKey: "hz120") }
@@ -66,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.connect()
         }
         if !useUSB { discovery.start() }
+        Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            guard let session = self?.session else { return }
+            session.setAudioGain(TabletOutput.gain())
+        }
         linkTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             self?.checkLink()
         }
@@ -103,7 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(menu, "Connect automatically", #selector(toggleAuto), on: autoConnect)
         add(menu, "Open at login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         add(menu, "Touch, pen and shortcuts from tablet", #selector(toggleTouch), on: touchEnabled)
-        add(menu, "Play Mac sound on tablet", #selector(toggleAudio), on: playAudio)
         add(menu, "120 Hz over USB (experimental)", #selector(toggleRefresh), on: highRefresh)
         add(menu, "Display Settings...", #selector(openDisplays))
         add(menu, "Show Window", #selector(showWindow))
@@ -127,6 +127,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.status = text
             self.rebuildMenu()
         }
+    }
+
+    private func showHint(_ text: String) {
+        guard status != text else { return }
+        showingHint = true
+        setStatus(text)
     }
 
     @objc private func toggle() {
@@ -176,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session = s
         status = "Starting..."
         rebuildMenu()
-        s.start(endpoint: found ?? typed, pin: useUSB ? nil : pin, wired: useUSB, highRefresh: highRefresh, audio: playAudio, onStatus: { [weak self, weak s] text in
+        s.start(endpoint: found ?? typed, pin: useUSB ? nil : pin, wired: useUSB, highRefresh: highRefresh, onStatus: { [weak self, weak s] text in
             DispatchQueue.main.async {
                 guard let self, let s, self.session === s else { return }
                 self.setStatus(text)
@@ -188,9 +194,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.mainView.statsView.add(stats)
             }
         }, onInput: { [weak self, weak s] input in
-            guard let self, let s, self.session === s, self.touchEnabled,
-                  let id = s.displayID else { return }
-            self.touch.handle(input, on: id)
+            guard let self, let s, self.session === s, let id = s.displayID else { return }
+            // Say why nothing happens, instead of dropping the input silently.
+            if !self.touchEnabled {
+                self.showHint("Turn on Touch in Diptych to use the tablet")
+            } else if !self.touch.handle(input, on: id) {
+                self.showHint("Allow Accessibility for Diptych, then reopen it")
+            } else if self.showingHint {
+                self.showingHint = false
+                self.setStatus("Connected")
+            }
         })
         if screensAsleep || screenLocked { s.pause() }
     }
@@ -321,7 +334,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func chooseWiFi() { useUSB = false; reconnectIfActive() }
     @objc private func toggleAuto() { autoConnect.toggle(); rebuildMenu() }
     @objc private func toggleTouch() { touchEnabled.toggle(); touch.release(); rebuildMenu() }
-    @objc private func toggleAudio() { playAudio.toggle(); reconnectIfActive() }
     @objc private func toggleRefresh() { highRefresh.toggle(); reconnectIfActive() }
     @objc private func toggleLogin() {
         do {

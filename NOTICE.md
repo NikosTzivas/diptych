@@ -1,5 +1,9 @@
 # Third-party notices
 
+The sound output device is built with [libASPL](https://github.com/gavv/libASPL),
+Copyright (c) Victor Gaydov and contributors, MIT License. The install script
+downloads it; its source is not part of this repository.
+
 `mac/Sources/CVirtualDisplay/include/CGVirtualDisplayPrivate.h` comes from
 [DeskPad](https://github.com/Stengo/DeskPad) under the following license.
 

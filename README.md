@@ -177,8 +177,15 @@ cable enough to get the second screen.
 
 ## Sound
 
-*Play Mac sound on tablet* (off by default) sends the system audio along with the
-picture. The Mac keeps playing too, so lower its volume.
+```bash
+cd mac
+./install-audio-device.sh
+```
+
+This adds *Diptych Tablet* to the Mac's sound outputs. Choose it in the Sound
+menu and the sound plays on the tablet; choose the speakers to switch back. The
+volume keys work. While it is selected and no tablet is connected you hear
+nothing. `./install-audio-device.sh remove` takes it out again.
 
 ## Troubleshooting
 

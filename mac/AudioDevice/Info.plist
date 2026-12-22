@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>DiptychAudio</string>
+  <key>CFBundleIdentifier</key><string>app.diptych.audio</string>
+  <key>CFBundleName</key><string>DiptychAudio</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>CFPlugInFactories</key>
+  <dict><key>563E9CF8-523C-4600-97A4-A87A25BEDEB5</key><string>DiptychAudioEntryPoint</string></dict>
+  <key>CFPlugInTypes</key>
+  <dict><key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key><array><string>563E9CF8-523C-4600-97A4-A87A25BEDEB5</string></array></dict>
+</dict>
+</plist>

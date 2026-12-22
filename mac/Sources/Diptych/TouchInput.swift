@@ -77,20 +77,25 @@ final class TouchInjector {
         "mission": (126, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
     ]
 
-    func handle(_ input: RemoteInput, on display: CGDirectDisplayID) {
+    /// Returns false while Accessibility permission is missing.
+    @discardableResult
+    func handle(_ input: RemoteInput, on display: CGDirectDisplayID) -> Bool {
         guard AXIsProcessTrusted() else {
             if !asked {
                 asked = true
                 let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
                 _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
             }
-            return
+            return false
         }
         switch input {
         case .touch(let e): touch(e, on: display)
         case .pen(let e): pen(e, on: display)
         case .shortcut(let name): press(name)
         }
+        return true
     }
 
     private func point(_ x: Int, _ y: Int, on display: CGDirectDisplayID) -> CGPoint {
