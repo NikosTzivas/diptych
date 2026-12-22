@@ -34,6 +34,7 @@ final class Sender {
     private var asleep = false
     private var audioGain: Float = 0    // 0 = the Mac plays its sound elsewhere
     private var audioInflight = 0
+    private var lastGain: Float = 0     // the gain the previous sound packet ended on
     private var audioChannel: Int?
     private var incoming = ""
     private var sentFrames = 0
@@ -209,16 +210,24 @@ final class Sender {
     func sendAudio(_ pcm: Data) {
         q.async {
             let gain = self.audioGain
-            guard gain > 0, self.ready, !self.asleep, !pcm.isEmpty,
+            guard gain > 0 || self.lastGain > 0, self.ready, !self.asleep, !pcm.isEmpty,
                   self.audioInflight < 10, let c = self.conn else { return }
             var len = UInt32(pcm.count + 1).bigEndian
             var packet = Data(bytes: &len, count: 4)
             packet.append(0x61)
             var samples = self.audioChannel.map { SpeakerMirror.only($0, of: pcm) } ?? pcm
-            if gain < 1 {
+            // Slide to the new volume across the packet; a sudden step is heard as a click.
+            let from = self.lastGain
+            self.lastGain = gain
+            if gain < 1 || from < 1 {
                 samples.withUnsafeMutableBytes { raw in
                     let s = raw.bindMemory(to: Int16.self)
-                    for i in s.indices { s[i] = Int16(Float(s[i]) * gain) }
+                    let frames = s.count / 2
+                    for i in 0..<frames {
+                        let g = from + (gain - from) * Float(i + 1) / Float(frames)
+                        s[i * 2] = Int16(Float(s[i * 2]) * g)
+                        s[i * 2 + 1] = Int16(Float(s[i * 2 + 1]) * g)
+                    }
                 }
             }
             packet.append(samples)

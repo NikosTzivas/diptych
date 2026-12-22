@@ -13,8 +13,14 @@ final class Session {
     private var cancelled = false
     private var paused = false
     private var generation = 0          // invalidates capture starts that are still in flight
-    private var width = 1920
-    private var height = 1200
+    private var width = 2560            // pixels sent to the tablet
+    private var height = 1600
+    private var tabletWidth = 2560      // the tablet window's own pixels
+    private var tabletHeight = 1600
+    private var textWidth = 1680        // how wide a full tablet screen is to macOS, in points
+    /// The display's size in points: fewer points over the same pixels means larger text.
+    private var pointsWide: Int { max(tabletWidth * textWidth / 2560 / 2 * 2, 640) }
+    private var pointsHigh: Int { max(tabletHeight * textWidth / 2560 / 2 * 2, 480) }
     private var pendingResize: DispatchWorkItem?
     private(set) var connected = false
     private var wired = true
@@ -23,19 +29,21 @@ final class Session {
 
     var displayID: CGDirectDisplayID? { display?.displayID }
 
-    func start(endpoint: NWEndpoint, pin: String?, wired: Bool, highRefresh: Bool,
+    func start(endpoint: NWEndpoint, pin: String?, wired: Bool, highRefresh: Bool, textWidth: Int,
                onStatus: @escaping (String) -> Void,
                onStats: @escaping (LinkStats) -> Void,
                onInput: @escaping (RemoteInput) -> Void) {
         self.wired = wired
+        self.textWidth = textWidth
+        if !wired { width = 1920; height = 1200 }
         self.refresh = wired && highRefresh ? 120 : 60
         self.onStatus = onStatus
 
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.setDispatchQueue(DispatchQueue.main)
         descriptor.name = "Diptych Display"
-        descriptor.maxPixelsWide = 2560
-        descriptor.maxPixelsHigh = 2560   // room for portrait modes
+        descriptor.maxPixelsWide = 3840
+        descriptor.maxPixelsHigh = 3840   // twice the points, also in portrait
         descriptor.sizeInMillimeters = CGSize(width: 237, height: 148)
         descriptor.productID = 0x5301
         descriptor.vendorID = 0x5302
@@ -68,10 +76,23 @@ final class Session {
 
     private func applyMode() -> Bool {
         let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = 0
-        settings.modes = [CGVirtualDisplayMode(width: numericCast(width), height: numericCast(height),
+        settings.hiDPI = 1          // draw at twice the points, so text stays sharp
+        settings.modes = [CGVirtualDisplayMode(width: numericCast(pointsWide), height: numericCast(pointsHigh),
                                                refreshRate: CGFloat(refresh))]
         return display?.apply(settings) ?? false
+    }
+
+    /// macOS may pick the plain 1x mode or one it remembers, so ask for the sharp one.
+    private func selectSharpMode(_ id: CGDirectDisplayID) {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        guard let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode],
+              let mode = modes.first(where: {
+                  $0.width == pointsWide && $0.height == pointsHigh && $0.pixelWidth == pointsWide * 2
+              }) else {
+            print("no HiDPI mode for", pointsWide, pointsHigh)
+            return
+        }
+        CGDisplaySetDisplayMode(id, mode, nil)
     }
 
     /// Starts (or restarts) capture, then opens a fresh connection so the tablet gets a new decoder.
@@ -82,11 +103,12 @@ final class Session {
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard g == self.generation, !self.cancelled, !self.paused,
                   let id = self.display?.displayID else { return }
+            self.selectSharpMode(id)
             do {
                 let (stream, counter) = try await startCapture(
                     displayID: id, width: self.width, height: self.height,
                     fps: Int32(self.wired ? self.refresh : 30),
-                    bitrate: self.wired ? (self.refresh > 60 ? 40_000_000 : 25_000_000) : 5_000_000,
+                    bitrate: self.wired ? (self.refresh > 60 ? 60_000_000 : 40_000_000) : 5_000_000,
                     audio: true)
                 guard g == self.generation, !self.cancelled, !self.paused else {
                     counter.stop()
@@ -125,16 +147,19 @@ final class Session {
     }
 
     /// The tablet reports the size of its window: full screen, upright or one half of a split screen.
-    /// The display takes the same shape at 3/4 of the pixels (2560 x 1600 becomes 1920 x 1200).
+    /// Over USB it gets exactly that many pixels, over Wi-Fi 3/4 of them to keep the stream light.
     private func tabletResized(_ w: Int, _ h: Int) {
         pendingResize?.cancel()     // dragging the split divider sends many sizes
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.cancelled else { return }
-            let newWidth = min(max(w * 3 / 4 / 8 * 8, 640), 2560)
-            let newHeight = min(max(h * 3 / 4 / 8 * 8, 600), 2560)
+            let part = self.wired ? 4 : 3       // quarters
+            let newWidth = min(max(w * part / 4 / 8 * 8, 640), 2560)
+            let newHeight = min(max(h * part / 4 / 8 * 8, 600), 2560)
             guard abs(newWidth - self.width) > 16 || abs(newHeight - self.height) > 16 else { return }
             self.width = newWidth
             self.height = newHeight
+            self.tabletWidth = w
+            self.tabletHeight = h
             guard self.applyMode() else {
                 self.onStatus("Could not resize the display")
                 return

@@ -82,6 +82,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 0 = Mac only, 1 = tablet only, 2 = both.
     private var soundMode: Int { TabletOutput.isSelected() ? (tabletOnly ? 1 : 2) : 0 }
     private let syncLabel = NSTextField(labelWithString: "")
+    /// Width of the tablet display in points: 1440, 1680 or 1920.
+    private var textWidth: Int {
+        get { defaults.object(forKey: "textWidth") == nil ? 1680 : defaults.integer(forKey: "textWidth") }
+        set { defaults.set(newValue, forKey: "textWidth") }
+    }
     private var highRefresh: Bool {
         get { defaults.bool(forKey: "hz120") }
         set { defaults.set(newValue, forKey: "hz120") }
@@ -161,6 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             addSlider(menu, syncLabel, value: speakerDelay, from: 0, to: 200,
                       action: #selector(syncChanged(_:)))
         }
+        add(menu, "Text: large (1440 x 900)", #selector(textLarge), on: textWidth == 1440)
+        add(menu, "Text: medium (1680 x 1050)", #selector(textMedium), on: textWidth == 1680)
+        add(menu, "Text: small (1920 x 1200)", #selector(textSmall), on: textWidth == 1920)
         add(menu, "120 Hz over USB (experimental)", #selector(toggleRefresh), on: highRefresh)
         add(menu, "Display Settings...", #selector(openDisplays))
         add(menu, "Show Window", #selector(showWindow))
@@ -337,7 +345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session = s
         status = "Starting..."
         rebuildMenu()
-        s.start(endpoint: found ?? typed, pin: useUSB ? nil : pin, wired: useUSB, highRefresh: highRefresh, onStatus: { [weak self, weak s] text in
+        s.start(endpoint: found ?? typed, pin: useUSB ? nil : pin, wired: useUSB, highRefresh: highRefresh, textWidth: textWidth, onStatus: { [weak self, weak s] text in
             DispatchQueue.main.async {
                 guard let self, let s, self.session === s else { return }
                 self.setStatus(text)
@@ -498,6 +506,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func chooseWiFi() { useUSB = false; reconnectIfActive() }
     @objc private func toggleAuto() { autoConnect.toggle(); rebuildMenu() }
     @objc private func toggleTouch() { touchEnabled.toggle(); touch.release(); rebuildMenu() }
+    @objc private func textLarge() { useTextWidth(1440) }
+    @objc private func textMedium() { useTextWidth(1680) }
+    @objc private func textSmall() { useTextWidth(1920) }
+    private func useTextWidth(_ width: Int) {
+        textWidth = width
+        reconnectIfActive()
+        rebuildMenu()
+    }
     @objc private func toggleRefresh() { highRefresh.toggle(); reconnectIfActive() }
     @objc private func toggleLogin() {
         do {

@@ -151,14 +151,16 @@ it is allowed in System Settings, under Privacy & Security. USB mode still needs
 
 1. Plug in the tablet and press **Connect**. The tablet app opens by itself.
 2. Open **Arrange displays** and place the tablet where it sits on your desk.
-3. In Displays, turn on *Show all resolutions* and pick **1920 x 1200**.
+3. Choose the text size in the menu bar: large, medium or small. The display is
+   drawn at twice that size and sent to the tablet at its own resolution over USB,
+   so text stays sharp.
 
 | Mode | Frame rate | Bitrate | When to use it |
 |---|---|---|---|
-| USB | up to 60 fps | 25 Mbps | Anything interactive |
+| USB | up to 60 fps | 40 Mbps | Anything interactive |
 | Wi-Fi | up to 30 fps | 5 Mbps | When a cable is in the way |
 
-The Mac app has an experimental **120 Hz** switch for USB (40 Mbps) for tablets
+The Mac app has an experimental **120 Hz** switch for USB (60 Mbps) for tablets
 with a 120 Hz panel.
 
 **Rotation and split screen.** The display takes the shape of the tablet window:
