@@ -375,6 +375,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.applyScreenState()
         }
         let distributed = DistributedNotificationCenter.default()
+        // Delivered at once: a menu bar app is never the active one while the screen saver runs.
+        for name in ["com.apple.screensaver.didstart", "com.apple.screensaver.didstop"] {
+            distributed.addObserver(self, selector: #selector(screenSaverChanged),
+                                    name: Notification.Name(name), object: nil,
+                                    suspensionBehavior: .deliverImmediately)
+        }
         distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
             self?.screenLocked = true
             self?.applyScreenState()
@@ -386,6 +392,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var tabletOff = false
+
+    @objc private func screenSaverChanged() {
+        // Give the screen saver's windows a moment to appear or go away.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.session?.restartCapture()
+        }
+    }
 
     /// Sleep, a closed lid or a loose cable remove the adb tunnel, and macOS does not always
     /// send the unlock or wake notification. So look at the real state every few seconds.

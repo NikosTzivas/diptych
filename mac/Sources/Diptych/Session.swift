@@ -116,6 +116,13 @@ final class Session {
         }
     }
 
+    /// A stream that was already running can go black when the screen saver starts,
+    /// while a new one sees it, so start over.
+    func restartCapture() {
+        guard !paused, !cancelled, display != nil else { return }
+        beginCapture()
+    }
+
     private func stopCapture() {
         generation += 1
         counter?.stop()
