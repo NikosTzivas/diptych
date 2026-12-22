@@ -13,12 +13,29 @@
 
 <p align="center"><a href="https://nikostzivas.github.io/diptych/">Project page</a></p>
 
+## Features
+
+- Extended display over USB or Wi-Fi, following rotation and split screen
+- Touch, stylus with pressure and a shortcut bar on the tablet
+- Sound on the Mac, on the tablet or on both, optionally in stereo
+- Wi-Fi discovery with a PIN, connect automatically, open at login
+
+## Status
+
+| Part | State on the test devices |
+|---|---|
+| USB video | works |
+| Sound on Mac and tablet together | works, levels and timing are set by ear |
+| Touch, pen, shortcut bar | written, not yet confirmed |
+| Wi-Fi with PIN, rotation, split screen, lock and sleep | written, not yet confirmed |
+
 ## Why
 
 I have a MacBook Air and a Xiaomi Mi Pad 5, and I wanted the tablet to work as
 a real extra screen: drag windows onto it, move the pointer across, type and
 paste as usual. Diptych does that with a small Mac app and a small Android app.
-It has no account, no server and no third-party libraries in either app.
+It has no account and no server, and neither app uses a third-party library. The
+optional sound device is built with [libASPL](https://github.com/gavv/libASPL).
 
 ## How it works
 
@@ -50,7 +67,7 @@ sequenceDiagram
     end
 ```
 
-## Connection modes
+## Statistics
 
 The Statistics tab in the Mac app shows frame rate, bitrate, dropped frames and
 decode latency, reported by the tablet once per second.
@@ -89,6 +106,7 @@ visible lag went away.
 | Mac | macOS 14 or newer, Command Line Tools (Xcode not needed) |
 | Tablet | Android 11 or newer |
 | USB mode | `adb` on the computer, USB debugging on the tablet |
+| Sound (optional) | `git` and an administrator password, to install the audio device |
 
 Developed on an M1 MacBook Air and a Xiaomi Mi Pad 5. Other hardware has not
 been tried.
@@ -144,8 +162,9 @@ with a 120 Hz panel.
 **Rotation and split screen.** The display takes the shape of the tablet window:
 1200 x 1920 upright, or a narrower screen next to another Android app.
 
-**Touch.** Off by default. Turn on *Touch control from tablet* in the Mac app and
-allow Diptych under Privacy & Security, Accessibility.
+**Touch, pen and shortcuts.** Off by default. Turn on *Touch, pen and shortcuts
+from tablet* in the menu bar and allow Diptych under Privacy & Security,
+Accessibility.
 
 | Gesture | Result |
 |---|---|
@@ -153,7 +172,10 @@ allow Diptych under Privacy & Security, Accessibility.
 | Drag | Drag with the left button |
 | Long press | Right click |
 | Two fingers | Scroll |
-| Stylus | Draw or drag; pressure is passed to apps that read it |
+| Stylus | Drag with the left button; the pressure is attached to the event |
+
+Whether a drawing app reacts to the pressure depends on the app, and this has not
+been verified yet. Tilt is not sent.
 
 *Show shortcut bar* on the tablet adds Esc, Tab, copy, paste, undo, app switcher,
 Mission Control and Spotlight buttons.
@@ -182,7 +204,8 @@ cd mac
 ./install-audio-device.sh
 ```
 
-This adds *Diptych Tablet* to the Mac's sound outputs. The Diptych menu bar icon
+This adds *Diptych Tablet* to the Mac's sound outputs. Android 11 or newer and the
+same cable or Wi-Fi link as the picture are all the tablet needs. The Diptych menu bar icon
 then offers three choices: *Mac only*, *tablet only*, or *Mac and tablet*. On
 both, the Mac's volume keys scale the two by the same amount. To match them, keep
 the tablet's own volume at maximum and lower *Mac speaker level* until both sound
@@ -206,7 +229,8 @@ Choosing *Diptych Tablet* with no tablet connected gives silence.
 
 ```
 mac/       Swift package: virtual display, capture, encoder, sender, window
-android/   Java app: receiver, SPS patcher, decoder
+           AudioDevice/ holds the "Diptych Tablet" sound output
+android/   Java app: receiver, SPS patcher, decoder, sound
 host/      Python sender for Linux and Windows (experimental)
 docs/      diagrams and photos
 ```

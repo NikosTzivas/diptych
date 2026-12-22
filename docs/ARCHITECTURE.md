@@ -8,8 +8,9 @@ flowchart LR
     C -- USB or Wi-Fi --> D[SPS patch] --> E[MediaCodec] --> F[Tablet screen]
 ```
 
-The Mac does the capture and encoding, the tablet only receives, decodes and
-draws. All input stays on the Mac.
+The Mac does the capture and encoding, the tablet receives, decodes, draws and
+plays. Keyboard and pointer stay on the Mac; touch and pen input come back from
+the tablet.
 
 ## Connection
 
@@ -34,6 +35,23 @@ loopback only. Over Wi-Fi it accepts them from the local network.
 Keyframes carry SPS and PPS, so the tablet can join at any keyframe. On connect
 the Mac asks the encoder for one immediately.
 
+## Sound
+
+```mermaid
+flowchart LR
+    A[Apps] --> B[Diptych Tablet output] --> C[ScreenCaptureKit audio]
+    C -- PCM over the same link --> D[AudioTrack on the tablet]
+    C --> E[AVAudioEngine on the Mac speakers]
+```
+
+*Diptych Tablet* is an AudioServerPlugIn that discards what it receives. Its job
+is to be a selectable output with a volume slider. The app captures the sound
+with ScreenCaptureKit and applies the same gain (slider position squared) to both
+copies. While both devices play, the Mac speakers are held at a fixed level,
+chosen by ear, so the balance between the two does not change with the volume.
+The previous speaker level is restored afterwards. The optional speaker delay
+starts at 0 ms. The tablet still reports `L <ms>`; the Mac ignores it.
+
 ## Threads
 
 | Side | Thread or queue | Work |
@@ -42,8 +60,10 @@ the Mac asks the encoder for one immediately.
 | Mac | VideoToolbox callback | encoded output |
 | Mac | sender queue | framing, dropping, reconnect |
 | Mac | main | window and menu |
+| Mac | mirror queue | sound on the Mac speakers |
 | Tablet | server | accept, read, queue decoder input |
 | Tablet | drain | release decoded frames |
+| Tablet | player | sound output |
 | Tablet | stats | report once per second |
 | Tablet | main | screens and settings |
 
@@ -55,7 +75,8 @@ the Mac asks the encoder for one immediately.
 | H.264 Baseline | Hardware support on both ends, no reordering | HEVC: smaller, more moving parts |
 | Plain TCP | Works through `adb forward` | UDP: better on lossy Wi-Fi, needs its own recovery |
 | AppKit | Builds with the Command Line Tools | SwiftUI: some macros need Xcode |
-| No libraries | Small, readable, easy to audit | A streaming framework |
+| No libraries in the apps | Small, readable, easy to audit | A streaming framework |
+| Own audio device with libASPL | Appears in the Sound menu | BlackHole: a separate install under its own license |
 
 ## Backpressure
 
@@ -89,5 +110,9 @@ with repeats  1 r r r r r r 2 r r r r r r r 3   (each frame pushes out the one b
 | `mac/.../Encoder.swift` | VideoToolbox, Annex B output |
 | `mac/.../Sender.swift` | TCP, reconnect, dropping, statistics |
 | `mac/.../MainView.swift`, `StatsView.swift` | window and statistics tab |
+| `mac/.../TouchInput.swift` | touch, pen and shortcuts turned into Mac events |
+| `mac/.../Discovery.swift` | finds the tablet on Wi-Fi |
+| `mac/.../TabletOutput.swift`, `SpeakerMirror.swift` | sound outputs, volume, Mac speakers |
+| `mac/AudioDevice/Driver.cpp` | the *Diptych Tablet* device |
 | `android/.../MainActivity.java` | screens, server, decoder |
 | `android/.../SpsPatcher.java` | SPS rewrite |

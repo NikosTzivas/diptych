@@ -75,12 +75,16 @@ Tablet:  SPS patch -&gt; MediaCodec decoder -&gt; full screen</pre>
     <tr><td>Wi-Fi</td><td>up to 30 fps, 5 Mbps</td><td>when a cable is in the way</td></tr>
   </table>
 
-  <h2>Rotation, touch and sleep</h2>
+  <h2>Rotation, touch, pen and sleep</h2>
   <ul>
     <li>Turn the tablet upright or use Android split screen and the display changes shape to fit.</li>
-    <li>Optional touch control: tap to click, drag, long press for right click, two fingers to scroll.</li>
+    <li>Optional touch control: tap to click, drag, long press for right click, two fingers to scroll. A stylus drags and sends its pressure; a shortcut bar adds common keys.</li>
     <li>When the Mac locks or sleeps its displays, the tablet goes dark and returns on unlock.</li>
   </ul>
+
+  <h2>Sound</h2>
+  <p>An optional <em>Diptych Tablet</em> output appears in the Mac's Sound menu. Play on the Mac, on the tablet or on both, with one volume control and an optional stereo split. Install it with <code>mac/install-audio-device.sh</code>.</p>
+  <p>Video over USB and sound on both devices have been tried on the test hardware. Touch, pen, Wi-Fi, rotation and sleep handling are written but not yet confirmed.</p>
 
   <h2 id="setup">Setup</h2>
   <p>You need macOS 14 or newer with the Command Line Tools, a tablet with Android 11 or newer, and <code>adb</code> for USB.</p>
